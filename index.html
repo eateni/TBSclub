@@ -395,6 +395,14 @@ tr:nth-child(even){background:#F5FCFB;}
 .mf-full input,.mf-full select,.mf-full textarea{width:100%;padding:10px;background:#F8FFFE;border:1px solid #C8E0DE;border-radius:10px;color:#1E293B;font-size:13px;outline:none;}
 .mf-full textarea{resize:none;height:70px;}
 .mft{display:flex;gap:8px;margin-top:16px;}
+.monthly-team-editor{max-width:480px}
+.monthly-team-editor p{color:#475569;font-size:13px;margin-bottom:10px}
+.monthly-team-list{display:grid;gap:6px}
+.monthly-team-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(92px,125px);align-items:center;gap:10px;padding:6px 8px;background:#F7FCFB;border:1px solid #D9E9E7;border-radius:9px}
+.monthly-team-row span{overflow-wrap:anywhere}
+.monthly-team-row select{min-width:0;width:100%;font-size:16px}
+.monthly-team-counts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0;color:#334155}
+.monthly-team-counts strong{font-size:13px}
 .btn-cancel{flex:1;padding:13px;background:#F8FFFE;border:1px solid #C8E0DE;border-radius:12px;color:#64748B;font-size:14px;font-weight:600;cursor:pointer;}
 .btn-ok{flex:2;padding:13px;background:#60a5fa;border:none;border-radius:12px;color:#fff;font-size:14px;font-weight:700;cursor:pointer;}
 .btn-ok-green{flex:2;padding:13px;background:#34d399;border:none;border-radius:12px;color:#fff;font-size:14px;font-weight:700;cursor:pointer;}
@@ -1787,6 +1795,20 @@ tr:nth-child(even){background:#F5FCFB;}
   <div class="modal-bottom" id="eventDetailContent"></div>
 </div>
 
+<div class="overlay" id="monthlyTeamModal" style="display:none">
+  <form class="modal monthly-team-editor" role="dialog" aria-modal="true" aria-labelledby="monthlyTeamTitle" onsubmit="event.preventDefault();saveMonthlyTeams()">
+    <div class="modal-title" id="monthlyTeamTitle">⚫⚪ 흑백팀 편성</div>
+    <p>참가자마다 소속 팀을 선택하세요. 저장한 팀으로 자동 대진과 즉석 매치를 만들 수 있어요.</p>
+    <button type="button" class="btn-teal" onclick="autoAssignMonthlyTeams()">균형 초안 채우기</button>
+    <div class="monthly-team-counts" id="monthlyTeamCounts" role="status"></div>
+    <div class="monthly-team-list" id="monthlyTeamList"></div>
+    <div class="mft">
+      <button type="button" class="btn-cancel" onclick="hide('monthlyTeamModal')">취소</button>
+      <button type="submit" class="btn-ok-green">팀 편성 저장</button>
+    </div>
+  </form>
+</div>
+
 <div class="overlay" id="meetupPairModal" style="display:none" onclick="if(event.target.id==='meetupPairModal')closeMeetupPairModal()">
   <div class="modal" id="meetupPairModalBox" style="max-width:420px">
     <div class="modal-title" id="meetupPairModalTitle">🎲 게임모임 페어 짜기</div>
@@ -1891,7 +1913,7 @@ const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
 setPersistence(auth, browserLocalPersistence).catch(e => console.error('persistence 설정 실패:', e));
 const db = getFirestore(app);
-const APP_VERSION = '1.17.60';
+const APP_VERSION = '1.17.61';
 
 function copyRoundsForUpdate(data) {
   return (data?.rounds||[]).map(round=>({...round,matches:(round.matches||[]).map(match=>({...match}))}));
@@ -2003,6 +2025,7 @@ let evExchangeMode = false;
 let evFriendlyMode = false;
 let evMonthlyMode = '';
 let evMonthlyTeams = {black:[],white:[]};
+let evMonthlyTeamsAtOpen = null;
 let evExchangeAttendees = [];
 let evTournamentPrepFixedPairs = [];
 let evExchangeManualMode = false;
@@ -6324,7 +6347,8 @@ window.openEventDetail=function(evId, adminContext){
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px"><b style="font-size:12px;color:#6D28D9">🤝 ${ev.oppClub||'상대 클럽'} 참가자</b><span style="font-size:10px;color:#64748B">${eventOppAttendees.length}명</span></div>
     <div class="part-chips">${eventOppAttendees.map(player=>`<span class="part-chip" style="border-color:#DDD6FE;background:#fff">${player.gender==='f'?'♀️':player.gender==='m'?'♂️':''} ${player.name}${player.tennisStartDate?` · 시작 ${player.tennisStartDate.replace('-','.')}`:''}${player.months!=null?` · 구력 ${formatTennisMonths(player.months)}`:''}</span>`).join('')||'<span style="color:#64748B;font-size:11px">상대팀 명단이 아직 등록되지 않았어요.</span>'}</div>
   </div>`:'';
-  const monthlyTeamsSec=ev.type==='monthly'&&ev.monthlyFormat==='teamBattle'&&ev.monthlyTeams?`<div class="friendly-roster-summary" style="margin-top:12px"><div class="friendly-roster-team" style="border-color:#475569"><b style="color:#1E293B">⚫ 흑팀 · ${(ev.monthlyTeams.black||[]).length}명</b><div class="friendly-roster-names">${(ev.monthlyTeams.black||[]).join(' · ')||'대진 생성 시 자동 편성'}</div></div><div class="friendly-roster-team"><b>⚪ 백팀 · ${(ev.monthlyTeams.white||[]).length}명</b><div class="friendly-roster-names">${(ev.monthlyTeams.white||[]).join(' · ')||'대진 생성 시 자동 편성'}</div></div></div>`:'';
+  const monthlyTeamsSec=isMonthlyBlackWhiteEvent(ev) && (canAdministerEvent || ev.monthlyTeams)
+    ? renderMonthlyTeamsSection(ev,parts,canAdministerEvent) : '';
   const fixedPairs=getEventFixedPairs(ev).filter(pair=>pair.players.every(name=>parts.includes(name)));
   const tournamentPrepFixedPairs=getTournamentPrepFixedPairs(ev).filter(pair=>pair.players.every(name=>parts.includes(name)));
   const pairedNames=new Set(fixedPairs.flatMap(pair=>pair.players));
@@ -6353,7 +6377,7 @@ window.openEventDetail=function(evId, adminContext){
       const rmBtn=canAdministerEvent?`<button onclick="removeEvPart('${evId}','${p.replace(/'/g,"\\'")}')"`+` style="background:none;border:none;color:#f87171;font-size:11px;cursor:pointer;margin-left:2px">×</button>`:'';
       return `<span class="part-chip">${p}${rmBtn}</span>`;
     }).join('')||'<span style="color:#64748B;font-size:12px">없음</span>'}
-    </div>${checklistHtml}${eventOppSec}${monthlyTeamsSec}
+    </div>${monthlyTeamsSec}${checklistHtml}${eventOppSec}
   </div>`;
 
   // ── 자유 매치 현황판 (교류전 전용) ──
@@ -8258,8 +8282,8 @@ window.openAddEvMatch=function(evId,roundNum){
   const isMonthlyTeamBattle=ev.type==='monthly'&&ev.monthlyFormat==='teamBattle';
   const isCouplesLeague=isPartnershipLeagueEvent(ev);
   if(isCouplesLeague&&getEventFixedPairs(ev).length<2){alert('먼저 고정 페어를 2팀 이상 등록해주세요.');return;}
-  if(isMonthlyTeamBattle&&(!(ev.monthlyTeams?.black||[]).length||!(ev.monthlyTeams?.white||[]).length)){
-    alert('먼저 관리자 센터에서 흑백대전 자동 구성을 실행해 팀을 편성해주세요.');
+  if(isMonthlyTeamBattle&&!validMonthlyTeams(ev.monthlyTeams,getEventTbsRoster(ev))){
+    alert('먼저 관리자 화면의 팀 나누기에서 참가자 전원을 배정해주세요.');
     return;
   }
   const roster=ev.type==='monthly'?getEventTbsRoster(ev):getEventMatchRoster(ev);
@@ -8274,8 +8298,8 @@ window.openAddEvMatch=function(evId,roundNum){
   document.getElementById('addEvO2').innerHTML=`<option value="">${noOpponent?'상대팀 명단을 먼저 저장하세요':isClubMatch?'상대팀 선수2':'팀2 선수2'}</option>${team2Opts}`;
   document.getElementById('addEvO1').disabled=noOpponent;
   document.getElementById('addEvO2').disabled=noOpponent;
-  document.getElementById('addEvTeam1Label').textContent=isClubMatch?'우리팀 (TBS 참석자 2명 선택)':isCouplesLeague?'팀1 고정 페어 선택':'팀1 (전체 참석자에서 2명 선택)';
-  document.getElementById('addEvTeam2Label').textContent=noOpponent?'상대팀 명단이 없습니다 — 관리자 화면에서 명단 저장 후 선택':isClubMatch?`${ev.oppClub||'상대팀'} (등록 명단에서 2명 선택)`:isCouplesLeague?'팀2 고정 페어 선택':'팀2 (우리팀·상대팀 전체 참석자에서 2명 선택)';
+  document.getElementById('addEvTeam1Label').textContent=isClubMatch?'우리팀 (TBS 참석자 2명 선택)':isMonthlyTeamBattle?'⚫ 흑팀 (2명 선택)':isCouplesLeague?'팀1 고정 페어 선택':'팀1 (전체 참석자에서 2명 선택)';
+  document.getElementById('addEvTeam2Label').textContent=noOpponent?'상대팀 명단이 없습니다 — 관리자 화면에서 명단 저장 후 선택':isClubMatch?`${ev.oppClub||'상대팀'} (등록 명단에서 2명 선택)`:isMonthlyTeamBattle?'⚪ 백팀 (2명 선택)':isCouplesLeague?'팀2 고정 페어 선택':'팀2 (우리팀·상대팀 전체 참석자에서 2명 선택)';
   const clubEl=document.getElementById('addEvOClub');
   clubEl.value=ev.oppClub||'';
   clubEl.style.display=isClubMatch?'block':'none';
@@ -8313,7 +8337,12 @@ window.saveAddEvMatch=async function(){
     await runTransaction(db,async transaction=>{
       const snapshot=await transaction.get(eventRef);
       if(!snapshot.exists())throw new Error('이벤트를 찾을 수 없어요.');
-      const latestMatches=[...(snapshot.data().matches||[])];
+      const latest = snapshot.data();
+      if (isMonthlyBlackWhiteEvent(latest) && (!validMonthlyTeams(latest.monthlyTeams,getEventTbsRoster(latest))
+        || !monthlyMatchFitsTeams(newMatch,latest.monthlyTeams))) {
+        throw new Error('흑백팀 편성이 바뀌었어요. 즉석 매치를 다시 열어주세요.');
+      }
+      const latestMatches=[...(latest.matches||[])];
       const latestRound=latestMatches.filter(match=>(match.round||1)===roundNum);
       const nextCourt=(latestRound.length?Math.max(...latestRound.map(match=>Number(match.court)||0)):0)+1;
       transaction.update(eventRef,eventMatchesUpdate([...latestMatches,{...newMatch,court:nextCourt}]));
@@ -8787,11 +8816,120 @@ window.showEvFriendlyPairConfig=function(evId){
   document.getElementById('meetupPairModal').style.display='flex';
 };
 
+function isMonthlyBlackWhiteEvent(ev) {
+  return ev?.type === 'monthly' && ev.monthlyFormat === 'teamBattle';
+}
+
+function renderMonthlyTeamsSection(ev,names,canEdit) {
+  const black = names.filter(name => (ev.monthlyTeams?.black || []).includes(name));
+  const white = names.filter(name => (ev.monthlyTeams?.white || []).includes(name));
+  const unassigned = names.length-black.length-white.length;
+  const column = (label,team) => `<div class="friendly-roster-team"><b>${label} · ${team.length}명</b>
+    <div class="friendly-roster-names">${team.map(videoLinkEscape).join(' · ') || '배정된 참가자 없음'}</div></div>`;
+  return `<section style="margin:12px 0;padding:12px;background:#F8FCFB;border:1px solid #D1E7E5;border-radius:12px">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+      <b style="font-size:13px;color:#1E293B">흑백팀 편성${unassigned>0 ? ` · 미배정 ${unassigned}명` : ''}</b>
+      ${canEdit ? `<button type="button" class="btn-teal" onclick="openMonthlyTeamEditor(this.dataset.eventId)" data-event-id="${videoLinkEscape(ev.id)}">팀 나누기</button>` : ''}
+    </div>
+    <div class="friendly-roster-summary">${column('⚫ 흑팀',black)}${column('⚪ 백팀',white)}</div>
+  </section>`;
+}
+
+let monthlyTeamDraft = null;
+
+function getMonthlyTeamDraftAssignments() {
+  const teams = {black:[],white:[]};
+  document.querySelectorAll('#monthlyTeamList select').forEach((select,index) => {
+    if (select.value) teams[select.value].push(monthlyTeamDraft.attendees[index].name);
+  });
+  return teams;
+}
+
+function validMonthlyTeams(teams,attendees) {
+  if ((teams?.black || []).length<2 || (teams?.white || []).length<2) return false;
+  const names = [...teams.black,...teams.white];
+  const assigned = new Set(names);
+  return names.length===assigned.size && names.length===attendees.length
+    && attendees.every(player=>assigned.has(player.name));
+}
+
+function monthlyMatchFitsTeams(match,teams) {
+  return (match.ourPair || match.team1 || []).filter(Boolean).every(name=>teams?.black?.includes(name))
+    && (match.oppPair || match.team2 || []).filter(Boolean).every(name=>teams?.white?.includes(name));
+}
+
+window.renderMonthlyTeamCounts = function() {
+  const teams = getMonthlyTeamDraftAssignments();
+  document.getElementById('monthlyTeamCounts').textContent =
+    `⚫ 흑팀 ${teams.black.length}명 · ⚪ 백팀 ${teams.white.length}명 · 미배정 ${monthlyTeamDraft.attendees.length-teams.black.length-teams.white.length}명`;
+};
+
+window.openMonthlyTeamEditor = function(evId) {
+  const ev = events.find(event=>event.id===evId);
+  if (!isAdmin || !isMonthlyBlackWhiteEvent(ev)) return;
+  const attendees = getEventTbsRoster(ev);
+  if (attendees.length<4) { alert('참가자를 4명 이상 등록한 뒤 팀을 편성해주세요.'); return; }
+  monthlyTeamDraft = {evId,attendees,originalTeams:JSON.stringify(ev.monthlyTeams || null)};
+  document.getElementById('monthlyTeamList').innerHTML = attendees.map(player => {
+    const team = ['black','white'].find(side=>ev.monthlyTeams?.[side]?.includes(player.name));
+    return `<label class="monthly-team-row"><span>${videoLinkEscape(player.name)}</span>
+      <select class="row-sel" onchange="renderMonthlyTeamCounts()">
+        <option value="">미배정</option>
+        <option value="black" ${team==='black'?'selected':''}>⚫ 흑팀</option>
+        <option value="white" ${team==='white'?'selected':''}>⚪ 백팀</option>
+      </select></label>`;
+  }).join('');
+  renderMonthlyTeamCounts();
+  document.getElementById('monthlyTeamModal').style.display = 'flex';
+};
+
+window.autoAssignMonthlyTeams = function() {
+  if (!monthlyTeamDraft) return;
+  const {attendees} = monthlyTeamDraft;
+  const teams = assignMonthlyBlackWhiteTeams(attendees);
+  document.querySelectorAll('#monthlyTeamList select').forEach((select,index) => {
+    select.value = teams.black.includes(attendees[index].name) ? 'black' : 'white';
+  });
+  renderMonthlyTeamCounts();
+};
+
+window.saveMonthlyTeams = async function() {
+  if (!isAdmin || !monthlyTeamDraft) return;
+  const {evId,attendees,originalTeams} = monthlyTeamDraft;
+  const teams = getMonthlyTeamDraftAssignments();
+  if (!validMonthlyTeams(teams,attendees)) { alert('모든 참가자를 배정하고 각 팀에 2명 이상 넣어주세요.'); return; }
+  const submit = document.querySelector('#monthlyTeamModal button[type="submit"]');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  try {
+    const eventRef = doc(db,'events',evId);
+    await runTransaction(db,async transaction=>{
+      const latest = (await transaction.get(eventRef)).data();
+      if (!isMonthlyBlackWhiteEvent(latest)) throw new Error('흑백대전 정보를 찾을 수 없어요.');
+      if (JSON.stringify(latest.monthlyTeams || null)!==originalTeams || !validMonthlyTeams(teams,getEventTbsRoster(latest))) {
+        throw new Error('참가자나 팀 편성이 바뀌었어요. 팀 나누기를 다시 열어주세요.');
+      }
+      if ((latest.matches || []).some(match=>!monthlyMatchFitsTeams(match,teams))) {
+        throw new Error('기존 대진의 선수 소속이 바뀌는 편성입니다. 해당 대진을 먼저 확인해주세요.');
+      }
+      transaction.update(eventRef,{monthlyTeams:teams});
+    });
+    const ev = events.find(event=>event.id===evId);
+    if (ev) ev.monthlyTeams = teams;
+    hide('monthlyTeamModal');
+    if (currentOpenEvId===evId) openEventDetail(evId,true);
+  } catch (error) {
+    alert('팀 편성을 저장하지 못했어요.\n'+(error.message || error));
+  } finally {
+    submit.disabled = false;
+  }
+};
+
 function assignMonthlyBlackWhiteTeams(attendees){
   const teams={black:[],white:[]};
-  ['m','f'].forEach(gender=>{
+  ['m','f',''].forEach(gender=>{
     const start=teams.black.length<=teams.white.length?'black':'white';
-    attendees.filter(player=>player.gender===gender)
+    attendees.filter(player=>(['m','f'].includes(player.gender)?player.gender:'')===gender)
       .sort((a,b)=>(ratings[b.name]||1500)-(ratings[a.name]||1500)||a.name.localeCompare(b.name))
       .forEach((player,index)=>teams[index%2===0?start:(start==='black'?'white':'black')].push(player.name));
   });
@@ -8832,20 +8970,24 @@ function getTournamentPrepDefaultTypes(attendees){
 
 window.showEvMonthlyPairConfig=function(evId){
   const ev=events.find(event=>event.id===evId);if(!ev)return;
+  if (isMonthlyBlackWhiteEvent(ev) && !isAdmin) return;
   if(ev.monthlyFormat==='ybobBattle'){
     alert('YBOB 대전은 현재 진행 방식 선택·표시까지만 제공됩니다. 팀 편성과 대진 기능은 다음 단계에서 추가할게요.');
     return;
   }
   const attendees=getEventTbsRoster(ev);
   if(attendees.length<4){alert('월례대회 참가자가 4명 이상이어야 대진을 만들 수 있어요.');return;}
+  if (isMonthlyBlackWhiteEvent(ev) && ev.monthlyTeams && !validMonthlyTeams(ev.monthlyTeams,attendees)) {
+    alert('참가자가 바뀌었어요. 흑백팀 편성을 저장한 뒤 대진을 만들어주세요.');
+    openMonthlyTeamEditor(evId);
+    return;
+  }
   evExchangeCurrentEvId=evId;
   evExchangeMode=false;
   evFriendlyMode=false;
   evMonthlyMode=ev.monthlyFormat==='teamBattle'?'teamBattle':'individualLeague';
-  const savedTeamNames=[...(ev.monthlyTeams?.black||[]),...(ev.monthlyTeams?.white||[])];
-  const attendeeNames=attendees.map(player=>player.name);
-  const savedTeamsValid=savedTeamNames.length===attendeeNames.length&&new Set(savedTeamNames).size===attendeeNames.length&&attendeeNames.every(name=>savedTeamNames.includes(name));
-  evMonthlyTeams=evMonthlyMode==='teamBattle'&&savedTeamsValid
+  evMonthlyTeamsAtOpen=JSON.stringify(ev.monthlyTeams || null);
+  evMonthlyTeams=evMonthlyMode==='teamBattle'&&ev.monthlyTeams
     ?{black:[...ev.monthlyTeams.black],white:[...ev.monthlyTeams.white]}
     :assignMonthlyBlackWhiteTeams(attendees);
   evExchangeAttendees=attendees.map(player=>({...player,club:evMonthlyMode==='teamBattle'?(evMonthlyTeams.black.includes(player.name)?'흑팀':'백팀'):'월례리그'}));
@@ -11733,6 +11875,7 @@ window.saveEvMonthlyMeetup=async function(){
   if(!ev){alert('월례대회 정보를 찾을 수 없어요.');return;}
   const isTournamentPrep=isTournamentPrepEvent(ev);
   const mode=isTournamentPrep?'tournamentPrep':(evMonthlyMode||ev.monthlyFormat||'individualLeague');
+  if (mode==='teamBattle' && !isAdmin) return;
   const teams={black:[...(evMonthlyTeams.black||[])],white:[...(evMonthlyTeams.white||[])]};
   const existingMatches=ev.matches||[];
   if(existingMatches.length){
@@ -11759,8 +11902,28 @@ window.saveEvMonthlyMeetup=async function(){
       ?{matches,specialFormat:'tournamentPrep',tournamentPrepGeneratedAt:new Date().toISOString()}
       :{matches,monthlyFormat:mode,monthlyGeneratedAt:new Date().toISOString()};
     update.status=getEventAutoStatus({matches});
-    if(!isTournamentPrep&&mode==='teamBattle')update.monthlyTeams=teams;
-    await updateDoc(doc(db,'events',evId),update);
+    const eventRef=doc(db,'events',evId);
+    if(!isTournamentPrep&&mode==='teamBattle') {
+      update.monthlyTeams=teams;
+      const teamSnapshot=evMonthlyTeamsAtOpen;
+      await runTransaction(db,async transaction=>{
+        const latest=(await transaction.get(eventRef)).data();
+        if (!isMonthlyBlackWhiteEvent(latest) || JSON.stringify(latest.monthlyTeams || null)!==teamSnapshot
+          || !validMonthlyTeams(teams,getEventTbsRoster(latest))) {
+          throw new Error('참가자나 흑백팀이 바뀌었어요. 대진 설정을 다시 열어주세요.');
+        }
+        if (!matches.every(match=>monthlyMatchFitsTeams(match,teams))) {
+          throw new Error('흑백팀 소속과 맞지 않는 경기 편성이 있어요.');
+        }
+        const matchSnapshot = list => JSON.stringify((list || []).map(match=>[match.id,match.ourPair,match.oppPair,match.ourScore,match.oppScore]));
+        if (matchSnapshot(latest.matches)!==matchSnapshot(existingMatches)) {
+          throw new Error('기존 대진이나 점수가 바뀌었어요. 대진을 다시 확인해주세요.');
+        }
+        transaction.update(eventRef,update);
+      });
+    } else {
+      await updateDoc(eventRef,update);
+    }
     Object.assign(ev,update);
     closeMeetupPairModal();
     openEvScoreboard(evId);
