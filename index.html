@@ -111,8 +111,10 @@ body::after {
 .rcN{background:#FFFFFF;border:1px solid #C8E0DE;}
 .home-card-pair { display:-webkit-flex; display:flex; gap:10px; margin-bottom:12px; -webkit-align-items:stretch; align-items:stretch; }
 .home-card-pair > div { -webkit-flex:1; flex:1; min-width:0; }
+.home-weekly-games { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-bottom:12px; }
+.home-weekly-games > :only-child { grid-column:1/-1; }
 .court-reservation-mobile { display:none; }
-@media (max-width:360px) { .home-card-pair { -webkit-flex-direction:column; flex-direction:column; } }
+@media (max-width:360px) { .home-card-pair { -webkit-flex-direction:column; flex-direction:column; } .home-weekly-games { grid-template-columns:minmax(0,1fr); } }
 
 /* 홈 웰컴 카드: 모바일·PC 공통 심플 레이아웃 */
 .home-welcome-hero {
@@ -1919,7 +1921,7 @@ const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
 setPersistence(auth, browserLocalPersistence).catch(e => console.error('persistence 설정 실패:', e));
 const db = getFirestore(app);
-const APP_VERSION = '1.17.62';
+const APP_VERSION = '1.17.63';
 
 function copyRoundsForUpdate(data) {
   return (data?.rounds||[]).map(round=>({...round,matches:(round.matches||[]).map(match=>({...match}))}));
@@ -12469,6 +12471,20 @@ function renderHomeClubCalendar(year, month) {
 }
 
 // ── 홈 탭 렌더 ────────────────────────────────────────────────────
+function getHomeWeeklyGameDays(gameDays,today) {
+  const monday = new Date(today);
+  monday.setDate(monday.getDate() - (monday.getDay()+6)%7);
+  const sunday = new Date(monday);
+  sunday.setDate(sunday.getDate()+6);
+  const dateKey = date => [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+  const start = dateKey(monday), end = dateKey(sunday);
+  const byDate = new Map();
+  for (const day of gameDays) {
+    if (day.date>=start && day.date<=end && !byDate.has(day.date)) byDate.set(day.date,day);
+  }
+  return [...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date));
+}
+
 function renderHomeTab() {
   const el = document.getElementById('tab-home');
   if (!el || el.style.display === 'none') return;
@@ -12769,16 +12785,7 @@ function renderHomeTab() {
       + '</div></div></div>';
   }).join('');
 
-  // 이번 주 금·토 정기 게임 카드 (이벤트전이 없을 때 우측에 표시)
-  const _nowDow = now.getDay();
-  const _daysToMon = (_nowDow === 0) ? 6 : _nowDow - 1;
-  const _mon = new Date(now); _mon.setDate(now.getDate() - _daysToMon);
-  const _fri = new Date(_mon); _fri.setDate(_mon.getDate() + 4);
-  const _sat = new Date(_mon); _sat.setDate(_mon.getDate() + 5);
-  const thisFriStr = `${_fri.getFullYear()}-${String(_fri.getMonth()+1).padStart(2,'0')}-${String(_fri.getDate()).padStart(2,'0')}`;
-  const thisSatStr = `${_sat.getFullYear()}-${String(_sat.getMonth()+1).padStart(2,'0')}-${String(_sat.getDate()).padStart(2,'0')}`;
-  const fridayGame = publicGameDays().find(function(d){ return d.date === thisFriStr; }) || null;
-  const saturdayGame = publicGameDays().find(function(d){ return d.date === thisSatStr; }) || null;
+  const weeklyGameDays = getHomeWeeklyGameDays(publicGameDays(),now);
   const makeWeeklyGameCard = function(d) {
     const _wd = new Date(d.date+'T00:00:00');
     const _wdl = `${_wd.getMonth()+1}/${_wd.getDate()}(${weekdays[_wd.getDay()]})`;
@@ -12822,7 +12829,7 @@ function renderHomeTab() {
       <div class="weekly-weather" style="text-align:center"><span id="wxBadgeWeekly_${d.date}" style="font-size:11px;color:#64748B;font-weight:700">⛅ 날씨 확인 중</span></div>
     </div>`;
   };
-  // ── 고정 카드 레이아웃: 이벤트전(1행 전체) + 금/토 정규시즌(2단 고정) ──────
+  // 이벤트전과 이번 주에 등록된 경기 날짜를 표시한다.
   const _emptyGameCard = (label) =>
     `<div style="background:#F8FAFC;border:1px dashed rgba(203,213,225,0.5);border-radius:14px;padding:10px;height:100%;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:90px">
       <div style="font-size:12px;font-weight:700;color:#94A3B8;text-align:center">${label}</div>
@@ -12836,19 +12843,15 @@ function renderHomeTab() {
          <span style="font-size:11px;font-weight:700;color:#94A3B8">이벤트전</span>
          <span style="font-size:10px;color:#CBD5E1">예정된 이벤트전이 없습니다</span>
        </div>`;
-  // 금/토 2단: 항상 2칸 고정, 없는 쪽은 플레이스홀더
-  const _friCardHtml = fridayGame ? makeWeeklyGameCard(fridayGame) : _emptyGameCard('🎾 금요일 게임');
-  const _satCardHtml = saturdayGame ? makeWeeklyGameCard(saturdayGame) : _emptyGameCard('🎾 토요일 게임');
-  const cardPairHtml = _evRowHtml
-    + `<div class="home-card-pair" style="margin-bottom:12px">
-         <div style="flex:1;min-width:0">${_friCardHtml}</div>
-         <div style="flex:1;min-width:0">${_satCardHtml}</div>
-       </div>`;
+  const weeklyCards = weeklyGameDays.length
+    ? weeklyGameDays.map(day=>makeWeeklyGameCard(day)).join('')
+    : _emptyGameCard('🎾 이번 주 경기');
+  const cardPairHtml = _evRowHtml + `<div class="home-weekly-games">${weeklyCards}</div>`;
 
-  // ── 코트 예약 현황 카드 (데이터 있는 게임 날 – 복수이면 금/토와 동일 폭 배치) ──
+  // 날짜별 코트 예약 현황
   let _courtCardHtml = '';
   {
-    const _crDaysRaw = [fridayGame, saturdayGame, nextGameDay].filter(Boolean);
+    const _crDaysRaw = [...weeklyGameDays, nextGameDay].filter(Boolean);
     const _crDays = _crDaysRaw.filter(function(d, i, arr){ return arr.findIndex(function(x){ return x.date === d.date; }) === i; });
     const _crMatchedDays = _crDays.filter(function(d){ return d.courtReservation && (d.courtReservation.timeSlots||[]).length > 0; });
     const _makeCourtCard = function(d) {
@@ -13110,7 +13113,7 @@ function renderHomeTab() {
     nextExchangeEv ? (nextExchangeEv.lat||null) : null,
     nextExchangeEv ? (nextExchangeEv.lon||null) : null,
     [],
-    [fridayGame, saturdayGame].filter(Boolean).map(function(d){ return { date: d.date, place: d.place||null, lat: d.lat||null, lon: d.lon||null }; })
+    weeklyGameDays.map(function(d){ return { date: d.date, place: d.place||null, lat: d.lat||null, lon: d.lon||null }; })
   );
 }
 
