@@ -523,7 +523,7 @@ tr:nth-child(even){background:#F5FCFB;}
 .admin-ops-switcher{margin-bottom:12px;padding:14px;background:linear-gradient(135deg,#0F766E,#155E75);border-radius:14px;color:#fff;box-shadow:0 7px 20px rgba(15,118,110,.16)}
 .admin-ops-title{font-size:16px;font-weight:800;margin-bottom:3px}
 .admin-ops-desc{font-size:11px;color:rgba(255,255,255,.78);line-height:1.5;margin-bottom:11px}
-.admin-ops-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:4px;background:rgba(255,255,255,.13);border-radius:11px}
+.admin-ops-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:4px;background:rgba(255,255,255,.13);border-radius:11px}
 .admin-ops-tab{border:0;border-radius:8px;padding:10px 8px;background:transparent;color:rgba(255,255,255,.78);font-size:12px;font-weight:800;cursor:pointer}
 .admin-ops-tab.active{background:#fff;color:#0F766E;box-shadow:0 3px 10px rgba(0,0,0,.13)}
 .admin-ops-guide{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px}
@@ -875,11 +875,11 @@ tr:nth-child(even){background:#F5FCFB;}
         <button class="stab" onclick="switchSub('report',this)">✨ 시즌 리포트</button>
       </div>
       <div id="sub-bracket">
-        <div class="sec-header" style="color:#f59e0b">🏆 실시간 순위</div>
+        <div id="officialRankHeading" class="sec-header" style="color:#f59e0b">🏆 실시간 순위</div>
         <div class="rank-grid" id="top3"><div class="loading" style="grid-column:1/-1">불러오는 중...</div></div>
         <div class="round-list" id="roundList"><div class="loading">불러오는 중...</div></div>
-        <div class="sec-title">📊 상세 성적표</div>
-        <div class="tbl-wrap">
+        <div id="officialStatsHeading" class="sec-title">📊 상세 성적표</div>
+        <div id="officialStatsTable" class="tbl-wrap">
           <table><thead><tr><th>순위</th><th>이름</th><th>승점</th><th>승-무-패</th><th>승률</th><th>득점</th><th>실점</th><th>득실</th><th>게임</th><th>출석</th></tr></thead>
           <tbody id="statsBody"></tbody></table>
         </div>
@@ -1211,8 +1211,13 @@ tr:nth-child(even){background:#F5FCFB;}
         <!-- 시즌 관리 -->
         <div class="admin-sec">
           <h3>🗓️ 시즌 관리</h3>
-          <div style="font-size:11px;color:#64748B;margin-bottom:10px">현재 <b id="curSeasonLabel">시즌 1</b> 진행 중 · 마감하면 기록이 보존되고 새 시즌부터 랭킹이 새로 집계돼요</div>
-          <button class="btn-add" style="width:100%;background:#f59e0b;color:#1a120a;font-weight:800" onclick="startNewSeason()">🏁 이번 시즌 마감하고 새 시즌 시작</button>
+          <div id="curSeasonLabel" style="font-size:12px;color:#475569;margin-bottom:10px">시즌 1 진행 중</div>
+          <div id="regularSeasonActions" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn-add" onclick="startNewSeason()">이번 시즌 마감하고 새 시즌 시작</button>
+            <button class="btn-teal" onclick="startNewSeason(true)">이번 시즌 마감 후 프리시즌</button>
+            <button class="btn-teal" id="enterPreseasonBtn" onclick="setPreseasonPhase(true)">프리시즌 열기</button>
+          </div>
+          <button class="btn-teal" id="startOfficialSeasonBtn" style="display:none" onclick="setPreseasonPhase(false)">공식 시즌 시작</button>
         </div>
 
         <details class="admin-sec admin-maintenance">
@@ -1243,6 +1248,7 @@ tr:nth-child(even){background:#F5FCFB;}
           <div class="admin-ops-desc">날짜와 참석자를 정한 뒤 공식 대진을 만들고, 현장에서 필요한 즉석 매치를 추가합니다.</div>
           <div class="admin-ops-tabs">
             <button id="adminOpsRegularBtn" class="admin-ops-tab active" onclick="switchMatchOpsMode('regular',this)">🏆 정규시즌</button>
+            <button id="adminOpsPreseasonBtn" class="admin-ops-tab" onclick="switchMatchOpsMode('preseason',this)">🎾 프리시즌</button>
             <button id="adminOpsEventBtn" class="admin-ops-tab" onclick="switchMatchOpsMode('event',this)">🎉 이벤트전</button>
           </div>
         </div>
@@ -1292,7 +1298,7 @@ tr:nth-child(even){background:#F5FCFB;}
         </div>
         <!-- 날짜 그룹 추가 -->
         <div class="admin-sec">
-          <h3>📅 날짜 그룹 추가</h3>
+          <h3 id="dayGroupTitle">📅 날짜 그룹 추가</h3>
           <div style="font-size:11px;color:#64748B;margin-bottom:8px">날짜별로 묶어서 그 안에 라운드를 추가해요</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
             <div>
@@ -1339,7 +1345,7 @@ tr:nth-child(even){background:#F5FCFB;}
 
         <!-- 정규시즌 통합 경기 설정 -->
         <div class="admin-sec">
-          <div class="tprep-setup-head"><b>🏆 정규시즌 경기 설정</b><span>경기일과 참석자를 확인한 뒤 페어 조건, 라운드·코트를 순서대로 설정하세요.</span><div class="tprep-steps"><span class="tprep-step on">1. 경기일·참석</span><span class="tprep-step">2. 페어 조건</span><span class="tprep-step">3. 라운드·코트</span><span class="tprep-step">4. 대진·저장</span></div></div>
+          <div class="tprep-setup-head"><b id="matchSetupHeading">🏆 정규시즌 경기 설정</b><span>경기일과 참석자를 확인한 뒤 페어 조건, 라운드·코트를 순서대로 설정하세요.</span><div class="tprep-steps"><span class="tprep-step on">1. 경기일·참석</span><span class="tprep-step">2. 페어 조건</span><span class="tprep-step">3. 라운드·코트</span><span class="tprep-step">4. 대진·저장</span></div></div>
           <div class="tprep-setup-grid regular-setup-grid">
             <div class="tprep-setup-panel">
               <div class="tprep-setup-title"><span>1. 경기일과 참석자</span><span id="regularSetupAttendeeCount">날짜 선택 필요</span></div>
@@ -1371,7 +1377,7 @@ tr:nth-child(even){background:#F5FCFB;}
               <div style="margin-top:8px"><button class="btn-add" style="width:100%" onclick="saveAllRounds(this)">✅ 전체 라운드 저장</button></div>
             </div>
             <div class="tprep-setup-panel">
-              <details class="tprep-options"><summary>⚙️ 정규시즌 기록 규칙</summary><div class="tprep-options-body">저장한 경기는 선택한 시즌의 공식 랭킹과 라운드 기록에 반영됩니다.<br>이벤트전·개인 경기는 별도 기록으로 관리되어 공식 랭킹과 섞이지 않습니다.</div></details>
+              <details class="tprep-options"><summary>⚙️ 정규시즌 기록 규칙</summary><div class="tprep-options-body">정규시즌 경기는 공식 랭킹에 반영됩니다.<br>프리시즌은 대진과 결과를 자체 기록으로 저장합니다.</div></details>
             </div>
           </div>
         </div>
@@ -1913,7 +1919,7 @@ const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
 setPersistence(auth, browserLocalPersistence).catch(e => console.error('persistence 설정 실패:', e));
 const db = getFirestore(app);
-const APP_VERSION = '1.17.61';
+const APP_VERSION = '1.17.62';
 
 function copyRoundsForUpdate(data) {
   return (data?.rounds||[]).map(round=>({...round,matches:(round.matches||[]).map(match=>({...match}))}));
@@ -2044,7 +2050,14 @@ const SCHEDULE_PER_PAGE = 5;
 let scheduleView = 'all';
 let scheduleDraftParticipants = [];
 window.gotoSchedulePage = function(p){ schedulePage = p; renderSchedules(); const el = document.getElementById('scheduleList'); if(el) el.scrollIntoView({behavior:'smooth', block:'start'}); };
-let currentSeason = 1;      // 현재 진행 시즌
+let currentSeason = 1;
+let preseasonActive = false;
+const PRESEASON_VIEW = -2;
+const isPreseasonDay = day => day?.preseason === true;
+const regularSeasonDays = () => days.filter(day => !isPreseasonDay(day));
+const getDefaultViewSeason = () => preseasonActive ? Math.max(1,currentSeason-1) : currentSeason;
+const getStatsViewSeason = () => viewSeason===PRESEASON_VIEW ? getDefaultViewSeason() : viewSeason;
+const publicGameDays = () => days.filter(day => !preseasonActive || isPreseasonDay(day) || (day.season||1)!==currentSeason);
 let personalHighlightSeason = null; // 나의 시즌에서 선택한 종료 시즌
 let personalHighlightPreviewName = ''; // 관리자 미리보기용 회원
 const RESV_COURT_NAMES = ['코트1','코트2','코트3','코트4']; // 코트 예약 현황용
@@ -2326,7 +2339,7 @@ function getPastPairCounts(season, excludeDayId) {
   const counts = new Map();
   const s = season != null ? season : currentSeason;
   const cutoff = days.find(d=>d.id===excludeDayId)?.date;
-  days.filter(d => (d.season||1) === s && d.id !== excludeDayId && (!cutoff || d.date < cutoff)).forEach(day => {
+  regularSeasonDays().filter(d => (d.season||1) === s && d.id !== excludeDayId && (!cutoff || d.date < cutoff)).forEach(day => {
     (day.rounds||[]).forEach(r => {
       (r.matches||[]).forEach(m => {
         [m.team1||[], m.team2||[]].forEach(team => {
@@ -2350,7 +2363,7 @@ async function recalculateAllRatings() {
     const mo = getTennisMonths(p);
     R[p.name] = (mo!=null&&!isNaN(mo)) ? Math.min(1800, 1350 + mo*2) : 1500;
   });
-  const sortedDays = [...days].sort((a,b) => (a.date||'') < (b.date||'') ? -1 : (a.date||'') > (b.date||'') ? 1 : 0);
+  const sortedDays = regularSeasonDays().sort((a,b) => (a.date||'') < (b.date||'') ? -1 : (a.date||'') > (b.date||'') ? 1 : 0);
   sortedDays.forEach(day => {
     (day.rounds||[]).forEach(round => {
       (round.matches||[]).forEach(m => {
@@ -2384,7 +2397,7 @@ function wasPaired(a, b, pairs) {
 function getPastOpponents(excludeDayId) {
   const opp = new Map();
   const cutoff = days.find(d=>d.id===excludeDayId)?.date;
-  days.forEach(day => {
+  regularSeasonDays().forEach(day => {
     if (day.id === excludeDayId || (cutoff && day.date >= cutoff)) return;
     (day.rounds||[]).forEach(r => {
       (r.matches||[]).forEach(m => {
@@ -2785,13 +2798,13 @@ window.toggleDayGuest = async function(dayId, guestName) {
   if (idx >= 0) dg.splice(idx,1); else dg.push(guestName);
   await updateDoc(doc(db,'days',dayId), { guests: dg });
 };
-function allRounds() { return days.filter(d=>(d.season||1)===viewSeason).flatMap(d => (d.rounds||[]).map(r=>({...r,dayId:d.id,date:d.date}))); }
+function allRounds() { return regularSeasonDays().filter(d=>(d.season||1)===getStatsViewSeason()).flatMap(d => (d.rounds||[]).map(r=>({...r,dayId:d.id,date:d.date}))); }
 
 // 개인별 출석일수 계산
 function calcAttendance() {
   const att = {};
   allPlayers().forEach(p => { att[p.name] = 0; });
-  days.filter(d=>(d.season||1)===viewSeason).forEach(day => {
+  regularSeasonDays().filter(d=>(d.season||1)===getStatsViewSeason()).forEach(day => {
     const dayAtt = day.attendance || {};
     const dayGuests = new Set(day.guests || []);
     const isV2Day = day.attendancePolicy === 'v2';
@@ -2815,7 +2828,7 @@ function calcGuestStatsBySeason() {
   const blank = () => ({ wins:0, draws:0, losses:0, pts:0, scored:0, conceded:0, games:0 });
   guests.forEach(g => { result[g.name] = { total: blank(), bySeason: {} }; });
 
-  days.forEach(day => {
+  regularSeasonDays().forEach(day => {
     const season = day.season || 1;
     (day.rounds||[]).forEach(r => {
       (r.matches||[]).forEach(m => {
@@ -2850,7 +2863,7 @@ function calcGuestStatsBySeason() {
 function calcGuestAttendanceBySeason() {
   const result = {};
   guests.forEach(g => { result[g.name] = { total: 0, bySeason: {} }; });
-  days.forEach(day => {
+  regularSeasonDays().forEach(day => {
     const season = day.season || 1;
     (day.guests || []).forEach(name => {
       if (!result[name]) return;
@@ -2930,7 +2943,7 @@ function calcSeasonReportData(season) {
     event[member.name] = makeSeasonRecord();
     badges[member.name] = { mvp:0, streak:0, unbeaten:0, breadking:0, total:0 };
   });
-  const seasonDays = days.filter(day => (day.season || 1) === season);
+  const seasonDays = regularSeasonDays().filter(day => (day.season || 1) === season);
   const regularMatches = [];
 
   seasonDays.forEach(day => {
@@ -2975,10 +2988,10 @@ function renderSeasonReport() {
   const el = document.getElementById('seasonReportBody');
   if (!el) return;
   const regularNames = new Set(members.map(m => m.name));
-  const report = calcSeasonReportData(viewSeason);
+  const report = calcSeasonReportData(getStatsViewSeason());
   const stats = members.map(member => {
     const r = report.regular[member.name] || makeSeasonRecord();
-    const attendance = (days.filter(day => (day.season || 1) === viewSeason).filter(day => {
+    const attendance = (regularSeasonDays().filter(day => (day.season || 1) === viewSeason).filter(day => {
       const att = day.attendance || {};
       return day.attendancePolicy === 'v2' ? att[member.name] === true : att[member.name] !== false;
     })).length;
@@ -4603,9 +4616,10 @@ function renderSeasonSelect(){
   const sel = document.getElementById('seasonSelect');
   if(sel){
     let html='';
-    for(let s=currentSeason; s>=1; s--){
-      html += `<option value="${s}">시즌 ${s}${s===currentSeason?' (진행중)':''}</option>`;
+    for(let s=getDefaultViewSeason(); s>=1; s--){
+      html += `<option value="${s}">시즌 ${s}${s===currentSeason&&!preseasonActive?' (진행중)':''}</option>`;
     }
+    if (days.some(isPreseasonDay) || viewSeason===PRESEASON_VIEW) html += '<option value="-2">프리시즌</option>';
     sel.innerHTML = html;
     sel.value = String(viewSeason);
   }
@@ -4614,22 +4628,34 @@ function renderSeasonSelect(){
   if(note){
     if(viewSeason !== currentSeason){
       note.style.display='block';
-      note.textContent = `📖 시즌 ${viewSeason} 기록을 보는 중이에요 (지난 시즌)`;
+      note.textContent = viewSeason===PRESEASON_VIEW ? '프리시즌 대진과 결과 · 공식 집계 제외' : `📖 시즌 ${viewSeason} 기록을 보는 중이에요 (지난 시즌)`;
     } else {
       note.style.display='none';
     }
   }
   // 관리자 라벨
+  const showRegularStats = viewSeason!==PRESEASON_VIEW;
+  for (const id of ['officialRankHeading','top3','officialStatsHeading','officialStatsTable']) {
+    document.getElementById(id).style.display = showRegularStats ? '' : 'none';
+  }
+  document.querySelectorAll('#tab-league > .subtabs .stab').forEach((button,index)=>{
+    button.style.display = showRegularStats || index===0 ? '' : 'none';
+  });
   const lab = document.getElementById('curSeasonLabel');
-  if(lab) lab.textContent = `시즌 ${currentSeason}`;
+  if(lab) lab.textContent = preseasonActive ? `프리시즌 진행 중 · 시즌 ${currentSeason} 시작 전` : `시즌 ${currentSeason} 진행 중`;
+  document.getElementById('regularSeasonActions').style.display = preseasonActive ? 'none' : 'flex';
+  document.getElementById('startOfficialSeasonBtn').style.display = preseasonActive ? '' : 'none';
+  document.getElementById('enterPreseasonBtn').hidden = regularSeasonDays().some(day =>
+    (day.season||1)===currentSeason && (day.rounds||[]).some(round => (round.matches||[]).some(match=>match.done)));
 }
 window.changeViewSeason = function(){
   const sel = document.getElementById('seasonSelect'); if(!sel) return;
-  const nextSeason = parseInt(sel.value,10) || currentSeason;
+  const nextSeason = parseInt(sel.value,10) || getDefaultViewSeason();
   if (nextSeason !== viewSeason) _openDayIds.clear();
   viewSeason = nextSeason;
-  seasonUserPicked = (viewSeason !== currentSeason);
-  // 시즌 전환은 경기 기록 화면만 갱신한다. 홈·관리자 등 다른 화면의 재렌더를 피한다.
+  seasonUserPicked = (viewSeason !== getDefaultViewSeason());
+  if (viewSeason===PRESEASON_VIEW) switchSub('bracket',document.querySelector('#tab-league > .subtabs .stab'));
+  // 시즌 전환은 경기 기록 화면만 갱신한다.
   const stats = calcStats();
   renderTop3(stats); renderDays(); renderStats(stats);
   renderRanking(stats); renderAnalysis(stats); renderSeasonReport();
@@ -4638,17 +4664,32 @@ window.changeViewSeason = function(){
 
 // ── 어드민 날짜 목록 시즌 필터 ──────────────────────────────────────
 function getAdminDays() {
+  if (currentAdminOpsMode === 'preseason') return days.filter(isPreseasonDay);
   const s = adminDaySeason ?? currentSeason;
-  if (s === -1) return days;
-  return days.filter(d => (d.season||1) === s);
+  return regularSeasonDays().filter(day=>s===-1 || (day.season||1)===s);
+}
+function renderAdminRoundDays() {
+  const sel = document.getElementById('rndDayId');
+  if (!sel) return;
+  const selected = sel.value;
+  const options = getAdminDays();
+  sel.innerHTML = '<option value="">날짜 선택...</option>' + options.map(day=>
+    `<option value="${personalGameEscape(day.id)}">${personalGameEscape(day.date+(day.place?' · '+day.place:''))}</option>`).join('');
+  if (options.some(day=>day.id===selected)) sel.value = selected;
+  else if (selected) onRndDayChange();
 }
 function renderAdminSeasonFilter() {
   const sel = document.getElementById('adminDaySeasonSel');
   if (!sel) return;
+  sel.disabled = currentAdminOpsMode==='preseason';
+  if (sel.disabled) {
+    sel.innerHTML = '<option>프리시즌</option>';
+    return;
+  }
   const cur = adminDaySeason ?? currentSeason;
   let html = '<option value="-1">📋 전체 시즌</option>';
   for (let s = currentSeason; s >= 1; s--) {
-    html += `<option value="${s}">시즌 ${s}${s === currentSeason ? ' (진행중)' : ''}</option>`;
+    html += `<option value="${s}">시즌 ${s}${s === currentSeason ? (preseasonActive?' (시작 전)':' (진행중)') : ''}</option>`;
   }
   sel.innerHTML = html;
   sel.value = String(cur);
@@ -4659,17 +4700,68 @@ window.changeAdminDaySeason = function() {
   const v = parseInt(sel.value, 10);
   adminDaySeason = isNaN(v) ? null : v;
   renderAdmin();
-  renderDatePairs();
+  renderAdminRoundDays();
 };
-window.startNewSeason = async function(){
-  if(!confirm(`현재 시즌(시즌 ${currentSeason})을 마감하고\n새로운 시즌 ${currentSeason+1}을 시작할까요?\n\n• 지금까지 모든 기록은 '시즌 ${currentSeason}'으로 보존돼요\n• 새 시즌부터 개인 랭킹/성적이 새로 집계돼요\n• 시즌 선택에서 지난 시즌을 골라 언제든 다시 볼 수 있어요`)) return;
+window.startNewSeason = async function(openPreseason=false){
+  if (!isAdmin || preseasonActive) return;
+  const closingSeason = currentSeason;
+  if(!confirm(`시즌 ${currentSeason}을 마감하고 ${openPreseason ? '프리시즌을 열까요?' : `시즌 ${currentSeason+1}을 시작할까요?`}\n\n• 지금까지 모든 기록은 '시즌 ${currentSeason}'으로 보존돼요\n• 새 시즌부터 개인 랭킹/성적이 새로 집계돼요\n• 시즌 선택에서 지난 시즌을 골라 언제든 다시 볼 수 있어요`)) return;
   try {
     // season 태그 없는 기존 날짜들을 현재 시즌으로 확정 (백필)
-    const untagged = days.filter(d => d.season == null);
-    for(const d of untagged){ await updateDoc(doc(db,'days',d.id), { season: currentSeason }); }
-    await setDoc(doc(db,'club','season'), { current: currentSeason + 1 });
-    alert(`시즌 ${currentSeason} 마감 완료! 🎾\n이제 시즌 ${currentSeason+1}이 시작되었어요.`);
+    const untagged = regularSeasonDays().filter(d => d.season == null);
+    for(const d of untagged){ await updateDoc(doc(db,'days',d.id), { season: closingSeason }); }
+    const ref = doc(db,'club','season');
+    await runTransaction(db,async transaction=>{
+      const latest = (await transaction.get(ref)).data();
+      if ((latest?.current||1)!==closingSeason || latest?.preseason===true) throw new Error('시즌 상태가 바뀌었어요.');
+      transaction.set(ref,{current:closingSeason+1,preseason:openPreseason},{merge:true});
+    });
   } catch(e){ alert('처리 중 오류가 발생했어요: '+(e&&e.message||e)); }
+};
+
+window.setPreseasonPhase = async function(active) {
+  if (!isAdmin || preseasonActive===active) return;
+  const seasonNumber = currentSeason;
+  if (active && regularSeasonDays().some(day=>(day.season||1)===currentSeason
+    && (day.rounds||[]).some(round=>(round.matches||[]).some(match=>match.done)))) {
+    alert('공식 결과가 있는 시즌이에요. 경기 운영의 프리시즌 탭에서 별도 경기를 만들 수 있어요.');
+    return;
+  }
+  if (!confirm(active ? `시즌 ${currentSeason} 시작 전 프리시즌을 열까요?` : `시즌 ${currentSeason} 공식 집계를 시작할까요?`)) return;
+  try {
+    const ref = doc(db,'club','season');
+    await runTransaction(db,async transaction=>{
+      const latest = (await transaction.get(ref)).data();
+      if ((latest?.current||1)!==seasonNumber || (latest?.preseason===true)===active) throw new Error('시즌 상태가 바뀌었어요.');
+      transaction.set(ref,{preseason:active},{merge:true});
+    });
+  } catch (error) {
+    alert('시즌 상태를 변경하지 못했어요.\n'+error.message);
+  }
+};
+
+window.moveDayToPreseason = async function(dayId) {
+  if (!isAdmin || !preseasonActive) return;
+  const day = days.find(item=>item.id===dayId);
+  if (!day || !confirm(`${day.date} 일정을 프리시즌으로 옮길까요? 참석자, 코트, 대진은 이어서 사용할 수 있어요.`)) return;
+  try {
+    const dayRef = doc(db,'days',dayId);
+    await runTransaction(db,async transaction=>{
+      const season = (await transaction.get(doc(db,'club','season'))).data();
+      const latest = (await transaction.get(dayRef)).data();
+      if (!season?.preseason || !latest || isPreseasonDay(latest) || (latest.season||1)!==season.current) {
+        throw new Error('시즌 상태나 일정이 바뀌었어요.');
+      }
+      if ((latest.rounds||[]).some(round=>(round.matches||[]).some(match=>
+        match.done || analysisHasScore(match.score1) || analysisHasScore(match.score2)))) {
+        throw new Error('이미 점수가 있는 일정은 옮길 수 없어요.');
+      }
+      transaction.update(dayRef,{preseason:true});
+    });
+    switchMatchOpsMode('preseason');
+  } catch (error) {
+    alert('일정을 옮기지 못했어요.\n'+error.message);
+  }
 };
 
 // ── 렌더 ──────────────────────────────────────────────────────────
@@ -4759,7 +4851,7 @@ function buildInstantMatchBoard(day,rounds,playCounts,attendingAll) {
 
 // ── 날짜별 대진표 렌더 ─────────────────────────────────────────────
 function getRegularSeasonRoundNumber(day) {
-  if (!day) return 0;
+  if (!day || isPreseasonDay(day)) return 0;
   const season = day.season || 1;
   const playableDay = function(item) {
     return (item.rounds || []).some(function(round) {
@@ -4768,7 +4860,7 @@ function getRegularSeasonRoundNumber(day) {
       });
     });
   };
-  const seasonDays = days.filter(function(item) {
+  const seasonDays = regularSeasonDays().filter(function(item) {
     return (item.season || 1) === season && playableDay(item);
   }).sort(function(a,b) {
     const byDate = String(a.date || '').localeCompare(String(b.date || ''));
@@ -5006,19 +5098,20 @@ window.removeFullVideoLink = async function(kind, recordId, index) {
 
 function renderDays() {
   const el = document.getElementById('roundList');
-  const seasonDays = days.filter(d=>(d.season||1)===viewSeason);
-  if (!seasonDays.length) { el.innerHTML = `<div class="empty">시즌 ${viewSeason}에 등록된 경기가 없어요<br><small style="color:#64748B">${viewSeason===currentSeason?'관리자가 날짜를 추가하면 여기에 표시돼요':'지난 시즌 기록이 없습니다'}</small></div>`; return; }
+  const preseasonView = viewSeason===PRESEASON_VIEW;
+  const seasonDays = preseasonView ? days.filter(isPreseasonDay) : publicGameDays().filter(d=>!isPreseasonDay(d)&&(d.season||1)===viewSeason);
+  if (!seasonDays.length) { el.innerHTML = `<div class="empty">${preseasonView?'프리시즌':'시즌 '+viewSeason}에 등록된 경기가 없어요<br><small style="color:#64748B">${viewSeason===currentSeason?'관리자가 날짜를 추가하면 여기에 표시돼요':'지난 시즌 기록이 없습니다'}</small></div>`; return; }
 
   const sorted = [...seasonDays].sort((a,b)=>(b.date||'')>(a.date||'')?1:(b.date||'')<(a.date||'')?-1:0);
 
   el.innerHTML = sorted.map(day => {
     const dayId = `day_${day.id}`;
-    const isHistorical = viewSeason !== currentSeason;
+    const isHistorical = !preseasonView && viewSeason !== currentSeason;
     const isExpanded = _openDayIds.has(dayId);
     const dateStr = day.date ? new Date(day.date).toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'short'}) : '날짜 미정';
     const rounds = day.rounds || [];
     const seasonRoundNo = getRegularSeasonRoundNumber(day);
-    const seasonRoundLabel = seasonRoundNo ? `${seasonRoundNo}라운드` : '라운드 미정';
+    const seasonRoundLabel = preseasonView ? '프리시즌' : seasonRoundNo ? `${seasonRoundNo}라운드` : '라운드 미정';
     const totalMatches = rounds.reduce((a,r)=>(a+(r.matches||[]).filter(m=>!m.isRally&&m.tag!=='랠리').length),0);
     const doneMatches = rounds.reduce((a,r)=>(a+(r.matches||[]).filter(m=>m.done&&!m.isRally&&m.tag!=='랠리').length),0);
     const isFreeMode = day.matchMode === 'freeMatch';
@@ -5042,7 +5135,7 @@ function renderDays() {
     const playCountHtml = playCountRows.length ? `<div class="day-play-count">
       <button onclick="toggleDayPlayCount('${playCountId}',this)" aria-expanded="false"><span>👥 오늘 출전 횟수</span><span>펼치기 ↓</span></button>
       <div id="${playCountId}" class="day-play-count-grid">
-        ${playCountRows.map(([name,c])=>`<div class="day-play-count-item"><b>${name} · 총 ${c.total}경기</b><span>혼복 ${c.혼복} · 남복 ${c.남복} · 여복 ${c.여복}${c.잡복 ? ` · 잡복 ${c.잡복}` : ''}${c.기타 ? ` · 기타 ${c.기타}` : ''}</span><span>공식 ${c.official} · 즉석 ${c.instant}</span></div>`).join('')}
+        ${playCountRows.map(([name,c])=>`<div class="day-play-count-item"><b>${name} · 총 ${c.total}경기</b><span>혼복 ${c.혼복} · 남복 ${c.남복} · 여복 ${c.여복}${c.잡복 ? ` · 잡복 ${c.잡복}` : ''}${c.기타 ? ` · 기타 ${c.기타}` : ''}</span><span>${preseasonView?'편성':'공식'} ${c.official} · 즉석 ${c.instant}</span></div>`).join('')}
       </div>
     </div>` : '';
 
@@ -5072,7 +5165,7 @@ function renderDays() {
         }
         const w1=m.done&&m.score1>m.score2, w2=m.done&&m.score2>m.score1;
         const isInstantMatch = isFreeMode || m.matchKind === 'instant';
-        const matchKindBadge = `<span class="match-kind-badge ${isInstantMatch?'match-kind-instant':'match-kind-official'}">${isInstantMatch?'⚡ 즉석 매치':'🛡️ 공식 대진'}</span>`;
+        const matchKindBadge = `<span class="match-kind-badge ${isInstantMatch?'match-kind-instant':'match-kind-official'}">${isInstantMatch?'⚡ 즉석 매치':preseasonView?'🎾 프리시즌 대진':'🛡️ 공식 대진'}</span>`;
         const scoreEl=m.done
           ?`<div class="m-score">${m.score1} : ${m.score2}</div>`
           :`<div class="m-score pend">예정</div>`;
@@ -5199,7 +5292,7 @@ function renderDays() {
     }).join('');
 
     let daySummaryHtml='';
-    if((!isHistorical || isExpanded) && totalMatches>0&&doneMatches===totalMatches){
+    if(!preseasonView && (!isHistorical || isExpanded) && totalMatches>0&&doneMatches===totalMatches){
       let dBadges=day.dayBadges;
       let dSummary=day.daySummary;
       if((!dBadges||!dSummary||day.highlightVersion!==roundHighlightVersion(day))&&guestsLoaded){
@@ -5388,7 +5481,7 @@ function analysisHasScore(value) {
 }
 
 function collectAnalysisSourceMatches(name) {
-  const records = {regular:[], event:[], personal:[]};
+  const records = {regular:[], preseason:[], event:[], personal:[]};
   const add = (source, team1, team2, score1, score2, meta, positions) => {
     if (!analysisHasScore(score1) || !analysisHasScore(score2)) return;
     const first = (team1 || []).filter(Boolean), second = (team2 || []).filter(Boolean);
@@ -5406,8 +5499,9 @@ function collectAnalysisSourceMatches(name) {
   };
   days.forEach(day => (day.rounds || []).forEach(round => (round.matches || []).forEach(match => {
     if (!match.done || match.isRally || match.tag === '랠리' || match.tag === '휴식') return;
-    add('regular',match.team1,match.team2,match.score1,match.score2,
-      {date:day.date,title:`시즌 ${day.season || 1}`,kind:match.tag || '복식',season:day.season || 1},match.positions);
+    const preseason = isPreseasonDay(day);
+    add(preseason?'preseason':'regular',match.team1,match.team2,match.score1,match.score2,
+      {date:day.date,title:preseason?'프리시즌':`시즌 ${day.season || 1}`,kind:match.tag || '복식',season:preseason?null:day.season||1},match.positions);
   })));
   events.forEach(event => {
     const matchIds = new Set((event.matches || []).map(match => match.id).filter(Boolean));
@@ -5467,7 +5561,7 @@ function summarizeAnalysisSource(matches) {
 }
 
 window.setAnalysisSource = function(source) {
-  if (!['regular','event','personal'].includes(source)) return;
+  if (!['regular','preseason','event','personal'].includes(source)) return;
   analysisSourceView = source;
   renderAnalysisDetail();
 };
@@ -5485,8 +5579,8 @@ window.openPersonalRecordAnalysis = function() {
 function renderAnalysisSourcePanel(source, matches) {
   const data = summarizeAnalysisSource(matches);
   const isEvent = source === 'event';
-  const title = isEvent ? '🎉 이벤트전' : '🎾 개인 경기';
-  const color = isEvent ? '#7C3AED' : '#0F766E';
+  const title = isEvent ? '🎉 이벤트전' : source==='preseason' ? '프리시즌' : '🎾 개인 경기';
+  const color = isEvent ? '#7C3AED' : source==='preseason' ? '#0E7490' : '#0F766E';
   const card = (heading, body) => `<section style="background:#fff;border:1px solid #D7E7E5;border-radius:12px;padding:13px;margin-bottom:12px"><b style="font-size:12px;color:#1E293B">${heading}</b>${body}</section>`;
   const record = item => `${item.wins}승 ${item.draws}무 ${item.losses}패`;
   const rate = item => item.games ? Math.round(item.wins / item.games * 100) : 0;
@@ -5579,7 +5673,7 @@ window.selectAnalysisPartner = function(partnerName) {
 
 function collectPlayerVideoAnalysis(name) {
   const sources = [
-    ...days.map(record => ({kind:'day',record,label:'정규시즌'})),
+    ...days.map(record => ({kind:'day',record,label:isPreseasonDay(record)?'프리시즌':'정규시즌'})),
     ...events.map(record => ({kind:'event',record,label:'이벤트전'})),
     ...schedules.filter(record => record.recordScope === 'personal').map(record => ({kind:'personal',record,label:'개인 경기'}))
   ];
@@ -5647,6 +5741,7 @@ window.renderAnalysisDetail = function() {
   if (analysisPartnerOwner !== name) { analysisPartnerOwner = name; analysisSelectedPartner = ''; }
   const sourceMeta = [
     {key:'regular',label:'🏆 정규시즌',color:'#2563EB'},
+    ...(days.some(isPreseasonDay)?[{key:'preseason',label:'프리시즌',color:'#0E7490'}]:[]),
     {key:'event',label:'🎉 이벤트전',color:'#7C3AED'},
     {key:'personal',label:'🎾 개인 경기',color:'#0F766E'}
   ];
@@ -5964,7 +6059,7 @@ window.renderAnalysisDetail = function() {
     <!-- 📅 날짜별 승패 기록 -->
     ${(() => {
       const byDay = {};
-      days.filter(d=>(d.season||1)===viewSeason).forEach(day => {
+      regularSeasonDays().filter(d=>(d.season||1)===getStatsViewSeason()).forEach(day => {
         const dateStr = day.date ? new Date(day.date+'T00:00:00').toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'short'}) : '날짜미상';
         (day.rounds||[]).forEach(r => {
           (r.matches||[]).forEach(m => {
@@ -6797,7 +6892,7 @@ function stableHighlightPick(arr, seed) {
 
 function _getAllMatchHistory(upToDate) {
   const res = [];
-  days.forEach(function(day) {
+  regularSeasonDays().forEach(function(day) {
     if (!day.date || day.date > upToDate) return;
     (day.rounds||[]).forEach(function(r) {
       (r.matches||[]).forEach(function(m) {
@@ -9560,8 +9655,8 @@ function renderAdmin(){
     if (!days.length) {
       attEl.innerHTML = '<div style="color:#64748B;font-size:12px">날짜 그룹을 먼저 추가해주세요</div>';
     } else if (!adminDays.length) {
-      const s = adminDaySeason ?? currentSeason;
-      attEl.innerHTML = `<div style="color:#64748B;font-size:12px">시즌 ${s}에 등록된 날짜가 없어요</div>`;
+      const scope = currentAdminOpsMode==='preseason' ? '프리시즌' : '시즌 '+(adminDaySeason ?? currentSeason);
+      attEl.innerHTML = `<div style="color:#64748B;font-size:12px">${scope}에 등록된 날짜가 없어요</div>`;
     } else {
       const existingBodyIds = new Set(adminDays.map(d=>`att_body_${d.id}`));
       openAttBodies.forEach(id=>{ if(!existingBodyIds.has(id)) openAttBodies.delete(id); });
@@ -9669,6 +9764,8 @@ function renderAdmin(){
           </button>
           <div id="${bodyId}" style="display:${isOpen?'block':'none'};padding:0 14px 14px">
             ${matchSch ? `<div style="font-size:10px;color:#2563EB;background:rgba(37,99,235,0.07);border:1px solid rgba(37,99,235,0.2);border-radius:8px;padding:5px 9px;margin-bottom:8px">📅 같은 날짜의 일정(${matchSch.place||matchSch.content||'게임 모임'}) 참석 데이터가 반영되어 있어요. <b>📅 일정 참석</b> 뱃지로 구분됩니다.</div>` : ''}
+            ${preseasonActive&&!isPreseasonDay(day)&&(day.season||1)===currentSeason
+              ? `<button type="button" class="btn-teal" style="margin:0 0 9px" onclick="moveDayToPreseason(${dayArg})">프리시즌으로 이동</button>` : ''}
             ${memberRows}${guestRows}${courtResHtml}
           </div>
         </div>`;
@@ -9733,7 +9830,7 @@ function renderAdminEvents(){
 function renderAdminHomeHighlights() {
   const el = document.getElementById('adminHomeHighlightStatus');
   if (!el || !isAdmin) return;
-  const latestDay = [...days]
+  const latestDay = regularSeasonDays()
     .filter(day => day.date && makeDayHighlightItem(day))
     .sort((a,b) => (b.date || '').localeCompare(a.date || ''))[0];
   const eligibleEvents = [...events]
@@ -10045,15 +10142,22 @@ function triggerAnnPopups() {
 // 탭
 let currentAdminOpsMode = 'regular';
 window.switchMatchOpsMode = function(mode, btn){
-  currentAdminOpsMode = mode === 'event' ? 'event' : 'regular';
+  currentAdminOpsMode = ['event','preseason'].includes(mode) ? mode : 'regular';
   const scheduleGroup = document.getElementById('adminGroup-schedule');
   const eventGroup = document.getElementById('adminGroup-events');
-  if (scheduleGroup) scheduleGroup.style.display = currentAdminOpsMode === 'regular' ? 'block' : 'none';
+  if (scheduleGroup) scheduleGroup.style.display = currentAdminOpsMode === 'event' ? 'none' : 'block';
   if (eventGroup) eventGroup.style.display = currentAdminOpsMode === 'event' ? 'block' : 'none';
   document.querySelectorAll('.admin-ops-tab').forEach(b => b.classList.remove('active'));
-  const activeBtn = btn || document.getElementById(currentAdminOpsMode === 'regular' ? 'adminOpsRegularBtn' : 'adminOpsEventBtn');
+  const activeBtn = btn || document.getElementById({regular:'adminOpsRegularBtn',preseason:'adminOpsPreseasonBtn',event:'adminOpsEventBtn'}[currentAdminOpsMode]);
   if (activeBtn) activeBtn.classList.add('active');
   if (currentAdminOpsMode === 'event') renderAdminEvents();
+  else {
+    const preseason = currentAdminOpsMode==='preseason';
+    document.getElementById('dayGroupTitle').textContent = preseason ? '📅 프리시즌 날짜 추가' : '📅 날짜 그룹 추가';
+    document.getElementById('matchSetupHeading').textContent = preseason ? '🎾 프리시즌 경기 설정' : '🏆 정규시즌 경기 설정';
+    renderAdmin();
+    renderAdminRoundDays();
+  }
 };
 
 window.switchAdminSub = function(key, btn){
@@ -12402,11 +12506,11 @@ function renderHomeTab() {
 
   // 요약 통계
   const thisMonth = todayStr.slice(0,7);
-  const monthMatchCount = days.filter(d=>(d.date||'').startsWith(thisMonth) && (d.date||'')<=todayStr)
+  const monthMatchCount = regularSeasonDays().filter(d=>(d.date||'').startsWith(thisMonth) && (d.date||'')<=todayStr)
     .reduce((a,d)=>a+(d.rounds||[]).reduce((b,r)=>b+(r.matches||[]).filter(m=>m.done&&!m.isRally&&m.tag!=='랠리').length,0),0);
-  const seasonRoundCount = days.filter(d=>(d.season||1)===currentSeason
+  const seasonRoundCount = regularSeasonDays().filter(d=>(d.season||1)===currentSeason
     &&(d.rounds||[]).some(r=>(r.matches||[]).some(m=>!m.isRally&&m.tag!=='랠리'))).length;
-  const seasonGameCount = days.filter(d=>(d.season||1)===currentSeason)
+  const seasonGameCount = regularSeasonDays().filter(d=>(d.season||1)===currentSeason)
     .reduce((a,d)=>a+(d.rounds||[]).filter(r=>(r.matches||[]).some(m=>!m.isRally&&m.tag!=='랠리')).length,0);
 
   // ── 내 기록 상세 (기록탭 renderMyRecordCard와 동일 구성) ──────────
@@ -12441,7 +12545,7 @@ function renderHomeTab() {
   // ── "다음 게임" 카드: days 컬렉션에서 오늘 이후 게임 날 ────────────
   // days 컬렉션 = 관리자가 날짜별로 만든 실제 대진표 (rounds/matches 포함)
   // schedules 컬렉션 = 캘린더 일정 (번개, 공지 등) — 별도 데이터 소스
-  const upcomingGameDays = [...days]
+  const upcomingGameDays = publicGameDays()
     .filter(d => d.date && d.date >= todayStr && (d.rounds||[]).length > 0)
     .sort((a,b) => a.date.localeCompare(b.date));
   const nextGameDay = upcomingGameDays[0] || null;
@@ -12544,7 +12648,7 @@ function renderHomeTab() {
     return `<div style="background:#F5F3FF;border:1.5px solid #7C3AED;border-radius:14px;padding:10px 10px;height:100%;box-sizing:border-box">
       <div onclick="goToGameDay('${d.id}')" style="cursor:pointer">
         <div style="display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:space-between;justify-content:space-between;margin-bottom:5px">
-          <span style="font-size:11px;font-weight:800;color:#6D28D9;background:#EDE9FE;padding:2px 8px;border-radius:10px">🎾 다음 게임</span>
+          <span style="font-size:11px;font-weight:800;color:#6D28D9;background:#EDE9FE;padding:2px 8px;border-radius:10px">🎾 ${isPreseasonDay(d)?'프리시즌':'다음 게임'}</span>
           ${attendBadge}
         </div>
         <div style="font-size:13px;font-weight:900;color:#D97706;margin-bottom:4px;text-align:center">${dl}</div>
@@ -12673,8 +12777,8 @@ function renderHomeTab() {
   const _sat = new Date(_mon); _sat.setDate(_mon.getDate() + 5);
   const thisFriStr = `${_fri.getFullYear()}-${String(_fri.getMonth()+1).padStart(2,'0')}-${String(_fri.getDate()).padStart(2,'0')}`;
   const thisSatStr = `${_sat.getFullYear()}-${String(_sat.getMonth()+1).padStart(2,'0')}-${String(_sat.getDate()).padStart(2,'0')}`;
-  const fridayGame = days.find(function(d){ return d.date === thisFriStr; }) || null;
-  const saturdayGame = days.find(function(d){ return d.date === thisSatStr; }) || null;
+  const fridayGame = publicGameDays().find(function(d){ return d.date === thisFriStr; }) || null;
+  const saturdayGame = publicGameDays().find(function(d){ return d.date === thisSatStr; }) || null;
   const makeWeeklyGameCard = function(d) {
     const _wd = new Date(d.date+'T00:00:00');
     const _wdl = `${_wd.getMonth()+1}/${_wd.getDate()}(${weekdays[_wd.getDay()]})`;
@@ -12706,7 +12810,7 @@ function renderHomeTab() {
     };
     return `<div class="weekly-game-card" style="background:#F5F3FF;border:1px solid rgba(124,58,237,0.18);border-radius:14px;padding:10px 10px;height:100%;box-sizing:border-box">
       <div class="weekly-game-main" onclick="goToGameDay('${d.id}')" style="cursor:pointer">
-        <div style="font-size:11px;font-weight:800;color:#6D28D9;background:#EDE9FE;padding:2px 8px;border-radius:8px;display:inline-block;margin-bottom:6px">🎾 ${weekdays[_wd.getDay()]}요일 게임</div>
+        <div style="font-size:11px;font-weight:800;color:#6D28D9;background:#EDE9FE;padding:2px 8px;border-radius:8px;display:inline-block;margin-bottom:6px">🎾 ${isPreseasonDay(d)?'프리시즌':weekdays[_wd.getDay()]+'요일 게임'}</div>
         <div style="font-size:13px;font-weight:900;color:#D97706;margin-bottom:4px;text-align:center">${_wdl}</div>
         <div style="display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center;-webkit-flex-wrap:wrap;flex-wrap:wrap;margin-bottom:4px">
           ${d.place?`<span style="font-size:11px;color:#2563EB;margin-right:5px">📍 ${d.place}</span>`:''}
@@ -12915,10 +13019,10 @@ function renderHomeTab() {
                   <span style="font-size:13px;font-weight:700;color:#e0f2fe">오늘 ${todayLabel}</span>
                 </div>
                 <div style="display:-webkit-inline-flex;display:inline-flex;align-items:center;background:rgba(245,158,11,0.2);border:1px solid rgba(245,158,11,0.4);border-radius:20px;padding:3px 10px">
-                  <span style="font-size:11px;font-weight:700;color:rgba(253,230,138,0.9)">S${currentSeason} 진행중</span>
+                  <span style="font-size:11px;font-weight:700;color:rgba(253,230,138,0.9)">${preseasonActive?'프리시즌 진행 중':`S${currentSeason} 진행중`}</span>
                 </div>
               </div>
-              <div class="home-season-meta" style="margin-top:8px;font-size:13px;font-weight:800;color:rgba(255,255,255,0.8);text-shadow:0 1px 3px rgba(0,0,0,0.5);white-space:nowrap">시즌${currentSeason} / ${seasonRoundCount}라운드 / ${seasonGameCount}게임</div>
+              <div class="home-season-meta" style="margin-top:8px;font-size:13px;font-weight:800;color:rgba(255,255,255,0.8);text-shadow:0 1px 3px rgba(0,0,0,0.5);white-space:nowrap">${preseasonActive?`시즌 ${currentSeason} 시작 전`:`시즌${currentSeason} / ${seasonRoundCount}라운드 / ${seasonGameCount}게임`}</div>
             </div>
             <!-- 우측: 미니 캘린더 -->
             <div class="home-mini-cal-desktop" style="background:rgba(0,0,0,0.22);border-radius:10px;padding:4px 6px">${miniCalHtml}</div>
@@ -12931,7 +13035,7 @@ function renderHomeTab() {
             <div style="font-size:17px;font-weight:900;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${welcomeName}</div>
             <div style="font-size:12px;color:rgba(220,235,255,0.82);margin-top:3px">${subMsg}</div>
             <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:10px">
-              <span style="font-size:11px;font-weight:800;color:#FDE68A;background:rgba(245,158,11,.18);border:1px solid rgba(245,158,11,.34);border-radius:20px;padding:4px 9px">S${currentSeason} 진행 중</span>
+              <span style="font-size:11px;font-weight:800;color:#FDE68A;background:rgba(245,158,11,.18);border:1px solid rgba(245,158,11,.34);border-radius:20px;padding:4px 9px">${preseasonActive?'프리시즌 진행 중':`S${currentSeason} 진행 중`}</span>
               <span style="font-size:12px;font-weight:800;color:rgba(255,255,255,.86)">시즌${currentSeason} / ${seasonRoundCount}라운드 / ${seasonGameCount}게임</span>
             </div>
           </div>
@@ -13012,7 +13116,7 @@ function renderHomeTab() {
 
 function photoVideoRecords() {
   return [
-    ...days.map(record => ({kind:'day',record,group:'정규시즌',label:`시즌 ${record.season || 1} · ${record.date || '날짜 미정'}`})),
+    ...days.map(record => ({kind:'day',record,group:isPreseasonDay(record)?'프리시즌':'정규시즌',label:`${isPreseasonDay(record)?'프리시즌':'시즌 '+(record.season||1)} · ${record.date || '날짜 미정'}`})),
     ...events.map(record => ({kind:'event',record,group:'이벤트전',label:`${record.date || '날짜 미정'} · ${record.name || '이벤트전'}`})),
     ...schedules.filter(record => record.recordScope === 'personal' && record.isGameMeetup)
       .map(record => ({kind:'personal',record,group:'개인 경기',label:`${record.date || '날짜 미정'} · ${record.title || record.content || '개인 경기'}`}))
@@ -13109,7 +13213,7 @@ function renderPhotoTab() {
 }
 
 function _personalSeasonData(name, season) {
-  const seasonDays = days.filter(d => (d.season || 1) === season);
+  const seasonDays = regularSeasonDays().filter(d => (d.season || 1) === season);
   const table = {};
   members.forEach(m => { table[m.name] = {name:m.name,wins:0,draws:0,losses:0,pts:0,scored:0,conceded:0,games:0,attendance:0}; });
 
@@ -13437,10 +13541,11 @@ window.showAttendList = function(dayId) {
 
 // 홈 "다음 게임" 카드 클릭 → 정규리그 탭 해당 날짜 아코디언 열고 스크롤
 window.goToGameDay = function(dayId) {
-  const targetDay = days.find(d => d.id === dayId);
-  if (targetDay && viewSeason !== (targetDay.season || 1)) {
-    viewSeason = targetDay.season || 1;
-    seasonUserPicked = (viewSeason !== currentSeason);
+  const targetDay = publicGameDays().find(d => d.id === dayId);
+  const targetSeason = isPreseasonDay(targetDay) ? PRESEASON_VIEW : targetDay?.season || 1;
+  if (targetDay && viewSeason !== targetSeason) {
+    viewSeason = targetSeason;
+    seasonUserPicked = (viewSeason !== getDefaultViewSeason());
     renderAll();
   }
   navTo('league');
@@ -13609,6 +13714,7 @@ function matchesClubNewsFilter(item) {
 }
 
 function makeDayHighlightItem(day) {
+  if (isPreseasonDay(day)) return null;
   const playable = (day.rounds||[]).flatMap(r => (r.matches||[]))
     .filter(m => !m.isRally && m.tag !== '랠리' && m.tag !== '휴식');
   const complete = playable.length > 0 && playable.every(m =>
@@ -13665,8 +13771,8 @@ function makePartnershipEventHighlightItem(ev) {
 }
 
 function getClubCalendarItems(){
-  const regular = days.map(d => ({
-    type:'regular', date:d.date, title:`정규시즌 · ${d.place||'경기'}`,
+  const regular = publicGameDays().map(d => ({
+    type:'regular', date:d.date, title:`${isPreseasonDay(d)?'프리시즌':'정규시즌'} · ${d.place||'경기'}`,
     detail:`${getRegularSeasonRoundNumber(d)?getRegularSeasonRoundNumber(d)+'라운드 · ':''}${(d.rounds||[]).reduce((n,r)=>n+(r.matches||[]).length,0)}경기`, source:d, sortOrder:0
   }));
   const dailyHighlights = days.map(makeDayHighlightItem).filter(Boolean);
@@ -15741,6 +15847,7 @@ window.toggleCourtSlotCourt = async function(dayId, slot, courtIdx) {
 
 // 날짜 그룹
 window.addDay=async function(){
+  if (!isAdmin) return;
   const date=document.getElementById('dayDate').value;
   const place=_selectedPlaceName||'';
   const lat=_selectedPlaceLat;
@@ -15761,7 +15868,9 @@ window.addDay=async function(){
   }
 
   const matchMode = document.querySelector('input[name="dayMatchMode"]:checked')?.value || 'bracket';
+  const preseason = currentAdminOpsMode==='preseason';
   const docData = {date, place, numCourts, courtNumbers, rounds:[], season:currentSeason, matchMode, attendancePolicy:'v2', createdAt:serverTimestamp()};
+  if (preseason) docData.preseason = true;
   if (lat != null && lon != null) { docData.lat = lat; docData.lon = lon; }
   if (Object.keys(initAttendance).length) docData.attendance = initAttendance;
 
@@ -16070,7 +16179,7 @@ window.scanPromotionDates = function() {
   const preview = targets.map(m => {
     const tempDate = lastGuestDay[m.name];
     let corrected = 0;
-    days.filter(d => (d.season||1)===viewSeason && d.date).forEach(day => {
+    regularSeasonDays().filter(d => (d.season||1)===viewSeason && d.date).forEach(day => {
       const dayAtt = day.attendance || {};
       if (dayAtt[m.name] === false) return;
       if (day.date < tempDate) {
@@ -16984,7 +17093,9 @@ onSnapshot(collection(db,'terra'), snap => {
 
 onSnapshot(doc(db,'club','season'), snap => {
   currentSeason = snap.exists() ? (snap.data().current||1) : 1;
-  if (!seasonUserPicked || viewSeason > currentSeason) viewSeason = currentSeason;
+  preseasonActive = snap.exists() && snap.data().preseason===true;
+  if (!seasonUserPicked || viewSeason > getDefaultViewSeason()) viewSeason = getDefaultViewSeason();
+  renderAdminRoundDays();
   renderAll();
 });
 onSnapshot(doc(db,'club','guests'), snap => {
@@ -17011,15 +17122,7 @@ onSnapshot(doc(db,'club','members'), snap => {
 onSnapshot(collection(db,'days'), snap => {
   days = snap.docs.map(d=>({id:d.id,...d.data()}))
     .sort((a,b)=>(a.date||'')>(b.date||'')?1:(a.date||'')<(b.date||'')?-1:0);
-  // 관리자 날짜 선택 드롭다운 업데이트
-  const sel = document.getElementById('rndDayId');
-  if (sel) {
-    const cur = sel.value;
-    const rndDays = getAdminDays();
-    sel.innerHTML = '<option value="">날짜 선택...</option>' +
-      rndDays.map(d=>`<option value="${d.id}">${d.date}${d.place?' · '+d.place:''}</option>`).join('');
-    if (cur && rndDays.some(d=>d.id===cur)) sel.value = cur;
-  }
+  renderAdminRoundDays();
   // 라운드 타입 선택 UI 초기화 (최초 1회만 — 사용자가 설정 중이면 덮어쓰지 않음)
   if (!document.getElementById('ct_0_0')) {
     updateRoundTypeSelectors();
