@@ -75,6 +75,51 @@ service cloud.firestore {
       allow write: if canRecordResults();
     }
 
+    // 공개 문서에는 회차, 코트, 팀장 표시 이름, 진행 상태, 제출 여부만 저장한다.
+    // 팀장이 로그인한 UID와 비공개 제출 문서는 별도 경로에 둔다.
+    match /eventBlindRounds/{eventId} {
+      function captainPath() {
+        return /databases/$(database)/documents/eventBlindRounds/$(eventId)/privateData/captains;
+      }
+      function submissionPath(side) {
+        return /databases/$(database)/documents/eventBlindRounds/$(eventId)/privateData/$(side);
+      }
+      function isCaptain(side) {
+        return side in ['black', 'white'] && canRecordResults()
+          && get(captainPath()).data[side] == request.auth.uid;
+      }
+      function marksSubmitted(side) {
+        return isCaptain(side) && resource.data.status == 'open'
+          && resource.data.submitted[side] == false
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['submitted'])
+          && request.resource.data.submitted.diff(resource.data.submitted).affectedKeys().hasOnly([side])
+          && request.resource.data.submitted[side] == true
+          && getAfter(submissionPath(side)).data.session == resource.data.session;
+      }
+
+      allow get: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || marksSubmitted('black') || marksSubmitted('white');
+
+      match /privateData/{side} {
+        function validSubmission() {
+          let roundPath = /databases/$(database)/documents/eventBlindRounds/$(eventId);
+          let before = get(roundPath).data;
+          let payload = request.resource.data;
+          return before.status == 'open' && before.submitted[side] == false
+            && getAfter(roundPath).data.submitted[side] == true
+            && payload.keys().hasOnly(['session', 'pairs', 'allowMixed'])
+            && payload.session == before.session && payload.allowMixed is bool
+            && payload.pairs is list && payload.pairs.size() > 0
+            && payload.pairs.size() <= before.courts.size();
+        }
+
+        allow get: if isAdmin() || isCaptain(side);
+        allow create: if isAdmin() || (isCaptain(side) && validSubmission());
+        allow update, delete: if isAdmin();
+      }
+    }
+
     // 회원 일정: 결과는 공개, 생성·대진 관리는 일정 생성자만, 경기 결과는 정회원도 입력 가능
     // 참석 응답은 지정된 정회원이 본인의 상태 필드만 바꿀 수 있다.
     match /schedules/{document=**} {
