@@ -1950,7 +1950,7 @@ const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
 setPersistence(auth, browserLocalPersistence).catch(e => console.error('persistence 설정 실패:', e));
 const db = getFirestore(app);
-const APP_VERSION = '1.17.71';
+const APP_VERSION = '1.17.72';
 const submitBlindRound = httpsCallable(getFunctions(app,'asia-northeast3'),'submitBlindRound');
 
 function copyRoundsForUpdate(data) {
@@ -7838,9 +7838,19 @@ function buildEvExMatchCard(m, mi, evId, isAdmin, defaultOppClub, parts, isMembe
       if (evalHtml) {
         m.evalText=evalHtml;
         m.highlightVersion=highlightVersionForDate(evDate);
-        const _eId=evId,_mId=m.id,_eMi=mi,_et=evalHtml,_hv=highlightVersionForDate(evDate);
-        // ID 기반으로 매치 탐색, 없으면 인덱스 폴백 (하위호환)
-        (async()=>{const _ev2=events.find(e=>e.id===_eId);if(!_ev2)return;const nm=(_ev2.matches||[]).map((mx,i)=>(_mId?mx.id===_mId:i===_eMi)?{...mx,id:_mId,evalText:_et,highlightVersion:_hv}:mx);try{await updateDoc(doc(db,'events',_eId),{matches:nm});}catch(e){}})();
+        const ref=doc(db,'events',evId);
+        const {id,ourScore,oppScore,highlightVersion}=m;
+        const teams=JSON.stringify([m.ourPair,m.oppPair]);
+        runTransaction(db,async transaction=>{
+          const matches=(await transaction.get(ref)).data()?.matches || [];
+          const index=matches.findIndex(match=>match.id===id);
+          const latest=matches[index];
+          if(!latest || latest.ourScore!==ourScore || latest.oppScore!==oppScore
+            || JSON.stringify([latest.ourPair,latest.oppPair])!==teams
+            || (latest.evalText===evalHtml && latest.highlightVersion===highlightVersion))return;
+          matches[index]={...latest,evalText:evalHtml,highlightVersion};
+          transaction.update(ref,{matches});
+        }).catch(()=>{});
       }
     }
   }
@@ -9030,6 +9040,25 @@ function blindPlannedRoundRef(view,planId,number) {
   return doc(db,'eventBlindRounds',`${view.evId}--${planId}--${number}`);
 }
 
+function publishedBlindRoundMatches(ev,round) {
+  if (round?.status!=='published' || !round.session || nextBlindRound(ev)!==round.round+1) return [];
+  const matches = (ev.matches || []).filter(match=>(Number(match.round)||1)===round.round);
+  return matches.every(match=>match.blindRoundSession===round.session) ? matches : [];
+}
+
+function blindRoundHasScore(matches) {
+  return matches.some(match=>[match.ourScore,match.oppScore].some(score=>score!=null && score!==''));
+}
+
+function getBlindTeamAccess(ev,roster) {
+  const access = Object.fromEntries(BLIND_ROUND_SIDES.map(([side])=>[BLIND_TEAM_DOC[side],
+    [...new Set(roster.filter(member=>member.uid && ev.monthlyTeams?.[side]?.includes(member.name)).map(member=>member.uid))]]));
+  if (!access.teamBlack.length || !access.teamWhite.length) {
+    throw new Error('각 팀에 로그인 계정이 연결된 참가자가 한 명 이상 필요해요.');
+  }
+  return access;
+}
+
 function renderBlindRoundNav(view) {
   const nav = document.getElementById('blindRoundNav');
   const rounds = view.plan?.rounds || [];
@@ -9104,10 +9133,13 @@ function renderBlindRound(view) {
       return;
     }
     const assigned = round?.status==='open' && round.teamMode;
+    const published = publishedBlindRoundMatches(ev,round);
     body.innerHTML = `<div class="blind-round-actions">
       <button class="btn-teal" type="button" onclick="editBlindPlan(true)">${view.plan.status==='published'?'다음 일정 설정':'라운드·코트 설정'}</button>
     </div>${assigned?`<p style="margin-top:8px">양 팀이 제출하면 대진이 자동 공개됩니다.</p><div class="blind-round-actions">
       <button class="btn-cancel" type="button" onclick="resetBlindRound()">배정 초기화</button>
+    </div>`:''}${published.length && !blindRoundHasScore(published)?`<div class="blind-round-actions">
+      <button class="btn-cancel" type="button" style="color:#B91C1C" onclick="resetPublishedBlindRound()">${round.round}라운드 초기화</button>
     </div>`:''}`;
     return;
   }
@@ -9359,9 +9391,7 @@ window.saveBlindPlan = function(form) {
       if (blindRoundKey(current)!==expected || nextBlindRound(ev)!==first) {
         throw new Error('라운드가 변경됐어요. 일정을 다시 열어주세요.');
       }
-      const access = Object.fromEntries(BLIND_ROUND_SIDES.map(([side])=>[BLIND_TEAM_DOC[side],
-        members.filter(member=>member.uid && ev.monthlyTeams[side].includes(member.name)).map(member=>member.uid)]));
-      if (!access.teamBlack.length || !access.teamWhite.length) throw new Error('각 팀에 로그인 계정이 연결된 참가자가 한 명 이상 필요해요.');
+      const access = getBlindTeamAccess(ev,members);
 
       const planId = current?.planId || newPlanId;
       const existing = current?.rounds || [];
@@ -9487,6 +9517,46 @@ window.resetBlindRound = function() {
       BLIND_ROUND_SIDES.forEach(([side])=>transaction.set(blindRoundPrivateRef(view,BLIND_TEAM_DOC[side]),
         {session,revision:session,rows:emptyBlindTeamRows(current.courts)}));
       transaction.update(view.ref,{session,ready:{}});
+    });
+  },{admin:true});
+};
+
+window.resetPublishedBlindRound = function() {
+  return handleBlindRoundAction(async view=>{
+    const {round:expected,ref,planRef,eventRef} = view;
+    const number = expected?.round;
+    if (expected?.status!=='published' || !confirm(`${number}라운드의 공개 대진과 양 팀 제출을 초기화할까요? 이 라운드를 다시 배정하게 됩니다.`)) return;
+    await runTransaction(db,async transaction=>{
+      const plan = (await transaction.get(planRef)).data();
+      const round = (await transaction.get(ref)).data();
+      const ev = (await transaction.get(eventRef)).data();
+      if (!isMonthlyBlackWhiteEvent(ev) || !plan?.planId || round?.session!==expected.session) {
+        throw new Error('대진이 변경됐어요. 라운드를 다시 열어주세요.');
+      }
+      const entry = plan.rounds?.find(item=>item.number===number);
+      const next = plan.rounds?.find(item=>item.number>number);
+      const canReopen = next ? plan.status==='open' && plan.round===next.number : plan.status==='published' && plan.round===number;
+      const published = publishedBlindRoundMatches(ev,round);
+      if (!entry || !canReopen || !published.length || JSON.stringify(entry.courts)!==JSON.stringify(round.courts)) {
+        throw new Error('가장 최근에 공개한 블라인드 라운드만 초기화할 수 있어요.');
+      }
+      if (blindRoundHasScore(published)) throw new Error('점수가 입력된 라운드는 초기화할 수 없어요.');
+      if (next) {
+        const following = (await transaction.get(blindPlannedRoundRef(view,plan.planId,next.number))).data();
+        if (!following || following.status!=='open' || Object.values(following.ready || {}).some(Boolean)) {
+          throw new Error('다음 라운드에서 이미 제출한 팀이 있어요. 제출을 취소한 뒤 초기화해주세요.');
+        }
+      }
+      const roster = (await transaction.get(doc(db,'club','members'))).data()?.list || [];
+      const access = getBlindTeamAccess(ev,roster);
+      const session = crypto.randomUUID();
+      const removed = new Set(published);
+      transaction.update(eventRef,eventMatchesUpdate(ev.matches.filter(match=>!removed.has(match))));
+      transaction.set(blindRoundPrivateRef({ref},'teamAccess'),access);
+      BLIND_ROUND_SIDES.forEach(([side])=>transaction.set(blindRoundPrivateRef({ref},BLIND_TEAM_DOC[side]),
+        {session,revision:session,rows:emptyBlindTeamRows(round.courts)}));
+      transaction.update(ref,{session,ready:{},status:'open'});
+      transaction.update(planRef,{round:number,courts:round.courts,status:'open'});
     });
   },{admin:true});
 };
@@ -15500,17 +15570,29 @@ window.approveScoreProposal = async function(submissionId){
     const summary = `${(submission.team1||[]).join(' · ')} ${submission.score1} : ${submission.score2} ${(submission.team2||[]).join(' · ')}`;
     if (!confirm(`다음 이벤트전 점수를 확정할까요?\n\n${summary}`)) return;
     try {
-      const matches = (event.matches||[]).map((m,i) => i !== matchIndex ? m : {
-        ...m, ourScore:submission.score1, oppScore:submission.score2,
-        positions:{...(m.positions||{}), ...(submission.positions||{})},
-        enteredBy:submission.submittedBy||'게스트', approvedSubmissionId:submissionId
+      const eventRef=doc(db,'events',event.id);
+      const proposalRef=doc(db,'scoreSubmissions',submissionId);
+      await runTransaction(db,async transaction=>{
+        const latest=(await transaction.get(eventRef)).data();
+        const proposal=(await transaction.get(proposalRef)).data();
+        const matches=[...(latest?.matches || [])];
+        const index=match.id ? matches.findIndex(item=>item.id===match.id) : matchIndex;
+        const current=matches[index];
+        if(proposal?.status!=='pending' || !current || (match.id && current.id!==match.id)
+          || JSON.stringify([current.ourPair,current.oppPair])!==JSON.stringify([match.ourPair,match.oppPair])
+          || [current.ourScore,current.oppScore].some(score=>score!=null && score!=='')) {
+          throw new Error('경기 또는 제안이 변경됐어요. 대상을 다시 확인해주세요.');
+        }
+        matches[index]={...current,ourScore:submission.score1,oppScore:submission.score2,
+          positions:{...(current.positions||{}),...(submission.positions||{})},
+          enteredBy:submission.submittedBy||'게스트',approvedSubmissionId:submissionId};
+        transaction.update(eventRef,eventMatchesUpdate(matches));
+        transaction.update(proposalRef,{status:'approved',resolvedAt:serverTimestamp(),resolvedBy:auth.currentUser?.uid||''});
       });
-      await updateDoc(doc(db,'events',event.id), eventMatchesUpdate(matches));
-      await updateDoc(doc(db,'scoreSubmissions',submissionId), { status:'approved', resolvedAt:serverTimestamp(), resolvedBy:auth.currentUser?.uid||'' });
       alert('✅ 이벤트전 점수를 확정했어요.');
     } catch(e) {
       console.error('이벤트전 점수 제안 승인 실패:', e);
-      alert('점수 확정 중 오류가 발생했어요. 다시 시도해주세요.');
+      alert(e.message || '점수 확정 중 오류가 발생했어요. 다시 시도해주세요.');
     }
     return;
   }
@@ -15731,7 +15813,7 @@ window.openEvScore=function(evId, mi){
   const ev=events.find(e=>e.id===evId); if(!ev)return;
   const m=(ev.matches||[])[parseInt(mi)]; if(!m)return;
   const done=eventScoreIsComplete(m);
-  pendingScore={type:'evMatch', evId, mi:parseInt(mi), expectedScore:[m.ourScore??null,m.oppScore??null], expectedTeams:JSON.stringify([m.ourPair||[],m.oppPair||[]])};
+  pendingScore={type:'evMatch', evId, mi:parseInt(mi), matchId:m.id, expectedScore:[m.ourScore??null,m.oppScore??null], expectedTeams:JSON.stringify([m.ourPair||[],m.oppPair||[]])};
   const ourStr=(m.ourPair||[]).filter(Boolean).join(' / ')||'우리팀';
   const oppStr=(m.oppPair||[]).filter(Boolean).join(' / ')||'상대팀';
   const clubLabel=m.oppClub||(ev.oppClub||'');
@@ -15866,9 +15948,10 @@ window.submitScore=async function(){
     return;
   }
   if(pendingScore.type==='evMatch'){
-    const {evId,mi}=pendingScore;
+    const {evId,mi,matchId,expectedTeams,expectedScore}=pendingScore;
     const ev=events.find(e=>e.id===evId); if(!ev)return;
-    const m=(ev.matches||[])[mi]; if(!m)return;
+    const m=(ev.matches||[])[mi];
+    if(!m || (matchId && m.id!==matchId)){alert('경기가 변경됐어요. 대진표를 다시 열어주세요.');return;}
     const isEdit=eventScoreIsComplete(m);
     if(isEdit && !confirm(`기존 경기 결과 ${m.ourScore} : ${m.oppScore}를 ${s1} : ${s2}로 수정할까요?\n저장하면 경기 기록과 하이라이트에 변경된 결과가 반영됩니다.`))return;
     const evPos={...(m.positions||{})};
@@ -15889,8 +15972,8 @@ window.submitScore=async function(){
         if(!snapshot.exists())throw new Error('이벤트전이 삭제됐습니다.');
         const matches=[...(snapshot.data().matches||[])];
         const current=matches[mi];
-        if(!current || JSON.stringify([current.ourPair||[],current.oppPair||[]])!==pendingScore.expectedTeams
-          || JSON.stringify([current.ourScore??null,current.oppScore??null])!==JSON.stringify(pendingScore.expectedScore))
+        if(!current || (matchId && current.id!==matchId) || JSON.stringify([current.ourPair||[],current.oppPair||[]])!==expectedTeams
+          || JSON.stringify([current.ourScore??null,current.oppScore??null])!==JSON.stringify(expectedScore))
           throw new Error('경기 또는 점수가 다른 기기에서 변경됐습니다. 다시 열어 확인해 주세요.');
         const scoreChanged=Number(current.ourScore)!==s1 || Number(current.oppScore)!==s2;
         matches[mi]={...current,ourScore:s1,oppScore:s2,positions:{...(current.positions||{}),...evPos},
