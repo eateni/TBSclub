@@ -126,6 +126,7 @@ service cloud.firestore {
           let round = get(roundPath()).data;
           let payload = request.resource.data;
           return payload.keys().hasOnly(['session', 'revision', 'rows'])
+            && round.get('ready', {}).get(side, false) == false
             && payload.session == round.session && payload.revision is string
             && payload.rows is list && payload.rows.size() == round.courts.size();
         }

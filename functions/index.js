@@ -221,3 +221,5 @@ exports.processNotificationRequest = onDocumentCreated("notificationRequests/{re
     throw error;
   }
 });
+
+exports.submitBlindRound = require("./blind-round").createSubmitBlindRound(db);

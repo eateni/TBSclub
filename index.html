@@ -1936,6 +1936,7 @@ import { getFirestore, doc, setDoc, collection, addDoc, updateDoc, deleteDoc, on
   from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import { getMessaging, getToken, onMessage, isSupported }
   from "https://www.gstatic.com/firebasejs/11.6.0/firebase-messaging.js";
+import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-functions.js";
 
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyDFLmFELSX2zakDRTbNYzrBr4r9UBi-HMY",
@@ -1951,7 +1952,8 @@ const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
 setPersistence(auth, browserLocalPersistence).catch(e => console.error('persistence 설정 실패:', e));
 const db = getFirestore(app);
-const APP_VERSION = '1.17.68';
+const APP_VERSION = '1.17.69';
+const submitBlindRound = httpsCallable(getFunctions(app,'asia-northeast3'),'submitBlindRound');
 
 function copyRoundsForUpdate(data) {
   return (data?.rounds||[]).map(round=>({...round,matches:(round.matches||[]).map(match=>({...match}))}));
@@ -8973,33 +8975,22 @@ function blindCourtsForCount(value) {
   return Array.from({length:count},(_,index)=>index+1);
 }
 
-function blindCourtGender(ev,row) {
-  const genders = new Map(getEventTbsRoster(ev).map(player=>[player.name,player.gender]));
-  return classifyDoublesGender(row.black.map(name=>genders.get(name)),row.white.map(name=>genders.get(name)));
-}
-
-function validateBlindCourts(ev,rows,publish) {
+function validateBlindCourts(ev,rows) {
   if (!isMonthlyBlackWhiteEvent(ev) || !validMonthlyTeams(ev.monthlyTeams,getEventTbsRoster(ev))) {
     throw new Error('참가자 전원의 흑백팀 편성을 먼저 저장해주세요.');
   }
   const rosters = Object.fromEntries(BLIND_ROUND_SIDES.map(([side])=>[side,new Set(blindRoundRoster(ev,side).map(player=>player.name))]));
   const used = new Set();
-  const assigned = rows.filter(row=>[...row.black,...row.white].some(Boolean));
-  if (publish && !assigned.length) throw new Error('공개할 코트에 양 팀 선수를 지정해주세요.');
-  assigned.forEach(row=>{
+  rows.forEach(row=>{
     BLIND_ROUND_SIDES.forEach(([side,label])=>{
       row[side].forEach(name=>{
-        if (!name) {
-          if (publish) throw new Error(`${row.court}번 코트의 ${label} 선수 2명을 모두 지정해주세요.`);
-          return;
-        }
+        if (!name) return;
         if (!rosters[side].has(name)) throw new Error(`${row.court}번 코트에서 현재 ${label} 소속 선수를 선택해주세요.`);
         if (used.has(name)) throw new Error(`${name} 선수가 이 라운드에 두 번 지정됐어요.`);
         used.add(name);
       });
     });
   });
-  return assigned;
 }
 
 function setBlindRoundMessage(message='') {
@@ -9034,7 +9025,7 @@ function combineBlindTeamRows(black,white) {
 }
 
 function blindRoundKey(round) {
-  return JSON.stringify([round?.session,round?.status,round?.round,round?.teamMode,round?.revision,round?.submitted]);
+  return JSON.stringify([round?.session,round?.status,round?.round,round?.teamMode,round?.revision,round?.submitted,round?.ready]);
 }
 
 function blindPlannedRoundRef(view,planId,number) {
@@ -9102,7 +9093,10 @@ function renderBlindProgress(view) {
     : round?.status==='published'
       ? `<p><strong>${round.round}라운드 공개 완료</strong> · 대진표에서 확인할 수 있어요.</p>`
       : '<p>아직 열린 라운드가 없어요.</p>';
-  if (!view.canManage || !round?.teamMode || round.status!=='open') return;
+  if (!round?.teamMode || round.status!=='open') return;
+  const ready = side=>round.ready?.[BLIND_TEAM_DOC[side]] ? '제출 완료' : '미제출';
+  status.innerHTML += `<p>⚫ 흑팀 ${ready('black')} · ⚪ 백팀 ${ready('white')}</p>`;
+  if (!view.canManage) return;
   const count = side=>(view.teamRows[side] || []).filter(row=>row.players.every(Boolean)).length;
   status.innerHTML += `<p>⚫ 흑팀 ${count('black')}/${round.courts.length}코트 · ⚪ 백팀 ${count('white')}/${round.courts.length}코트 배정</p>`;
 }
@@ -9119,13 +9113,15 @@ function renderBlindRound(view) {
       return;
     }
     const assigned = round?.status==='open' && round.teamMode;
-    const canPublish = assigned && round.round===view.plan.round;
     body.innerHTML = `<div class="blind-round-actions">
       <button class="btn-teal" type="button" onclick="editBlindPlan(true)">${view.plan.status==='published'?'다음 일정 설정':'라운드·코트 설정'}</button>
-    </div>${assigned?`<p style="margin-top:8px">${canPublish?'두 팀이 배정하면 이 라운드를 공개할 수 있어요.':'앞 라운드부터 순서대로 공개할 수 있어요.'}</p><div class="blind-round-actions">
+    </div>${assigned?`<p style="margin-top:8px">양 팀이 제출하면 대진이 자동 공개됩니다.</p><div class="blind-round-actions">
       <button class="btn-cancel" type="button" onclick="resetBlindRound()">배정 초기화</button>
-      <button class="btn-ok-green" type="button" onclick="publishBlindTeams()" ${canPublish?'':'disabled'}>${round.round}라운드 공개</button>
     </div>`:''}`;
+    return;
+  }
+  if (round?.status==='published') {
+    body.innerHTML = '<button class="btn-teal" type="button" onclick="openPublishedBlindRound()">대진표 보기</button>';
     return;
   }
   if (round?.status!=='open' || !round.teamMode || !view.side) {
@@ -9145,29 +9141,58 @@ function renderBlindRound(view) {
   });
   const esc = videoLinkEscape;
   const label = BLIND_ROUND_SIDES.find(([side])=>side===view.side)[1];
+  const submitted = round.ready?.[BLIND_TEAM_DOC[view.side]]===true;
   view.formRows = view.teamRows[view.side];
   body.innerHTML = `<form id="blindCourtForm" onsubmit="event.preventDefault();saveBlindTeam(this)" onchange="markBlindTeamDraft()">
-    <p><strong>${label}</strong> · 코트마다 선수 2명을 선택하세요. 공개 전까지 같은 팀원이 함께 수정할 수 있어요.</p>
+    <p><strong>${label}</strong> · 사용할 코트마다 선수 2명을 선택하세요.</p>
     <div class="blind-court-list">${view.formRows.map(({court,players})=>`<section class="blind-court" data-blind-court="${court}">
       <header><strong>${court}번 코트</strong></header>
-      <div class="blind-court-team-fields">${players.map((selected,index)=>`<select class="row-inp" name="player" aria-label="${court}번 코트 선수 ${index+1}">
+        <div class="blind-court-team-fields">${players.map((selected,index)=>`<select class="row-inp" name="player" aria-label="${court}번 코트 선수 ${index+1}" ${submitted?'disabled':''}>
         <option value="">선수 ${index+1}</option>
         ${roster.map(player=>`<option value="${esc(player.name)}" ${selected===player.name?'selected':''}>${esc(player.name)} · ${counts.get(player.name)||0}경기</option>`).join('')}
       </select>`).join('')}</div>
     </section>`).join('')}</div>
-    <div class="blind-round-actions"><button class="btn-ok-green" type="submit">우리 팀 배정 저장</button></div>
+    <p id="blindSubmitHelp" style="margin:12px 0 0"></p>
+    <div class="blind-round-actions">${submitted
+      ? '<button class="btn-cancel" type="button" onclick="changeBlindSubmission(\'withdraw\')">제출 취소</button>'
+      : '<button class="btn-cancel" type="submit">임시 저장</button><button class="btn-ok-green" type="button" id="blindTeamSubmit" onclick="changeBlindSubmission(\'submit\')">제출</button>'}</div>
   </form>`;
+  syncBlindSubmitButton(view);
+}
+
+function syncBlindSubmitButton(view) {
+  const help = document.getElementById('blindSubmitHelp');
+  if (!help) return;
+  const available = view.plan?.status==='open' && view.round?.round===view.plan.round;
+  const submit = document.getElementById('blindTeamSubmit');
+  const usedCourts = (view.teamRows[view.side] || []).filter(row=>row.players.some(Boolean));
+  const complete = usedCourts.length>0 && usedCourts.every(row=>row.players.every(Boolean));
+  if (submit) submit.disabled = !available || view.dirty || !complete || !view.teamRevisions[view.side];
+  help.textContent = view.round?.ready?.[BLIND_TEAM_DOC[view.side]]
+    ? '우리 팀이 제출했어요. 상대 팀도 제출하면 대진표가 열립니다.'
+    : !available ? '지금은 임시 저장할 수 있어요. 앞 라운드가 공개되면 제출할 수 있습니다.'
+    : view.dirty ? '변경한 배정을 임시 저장한 뒤 제출해주세요.'
+    : !complete ? '사용할 코트마다 선수 2명을 지정하고 임시 저장해주세요.'
+    : '배정을 임시 저장한 뒤 제출하세요. 양 팀이 제출하면 대진표가 바로 열립니다.';
 }
 
 function loadBlindRound(view,round) {
   const key = blindRoundKey(round);
-  if (view.key===key) return;
+  if (view.key && blindRoundKey(view.round)===key) return;
+  const prior = view.round;
+  if (prior?.status==='open' && round?.status==='open' && prior.session===round.session
+    && prior.ready?.[BLIND_TEAM_DOC[view.side]]===round.ready?.[BLIND_TEAM_DOC[view.side]]) {
+    view.round = round;
+    renderBlindProgress(view);
+    return;
+  }
   view.key = key;
   view.round = round;
   setBlindRoundMessage();
   view.side = null;
   view.dirty = false;
   view.teamRows = {};
+  view.teamRevisions = {};
   view.teamListeners.forEach(unsubscribe=>unsubscribe());
   view.teamListeners = [];
   const ev = events.find(event=>event.id===view.evId);
@@ -9182,6 +9207,7 @@ function loadBlindRound(view,round) {
     if (data && data.session!==round.session) return;
     try {
       view.teamRows[side] = readBlindTeamRows(data,round);
+      view.teamRevisions[side] = data?.revision;
       if (view.canManage) renderBlindProgress(view);
       else if (!view.dirty) renderBlindRound(view);
     } catch (error) {
@@ -9200,6 +9226,7 @@ function selectBlindPlannedRound(view,number) {
   renderBlindRoundNav(view);
   if (view.ref?.path===ref.path) {
     if (view.canManage) renderBlindRound(view);
+    else syncBlindSubmitButton(view);
     return;
   }
   view.roundListener?.();
@@ -9274,7 +9301,9 @@ window.closeBlindRound = function() {
 };
 
 window.markBlindTeamDraft = function() {
-  if (blindRoundView) blindRoundView.dirty = true;
+  if (!blindRoundView) return;
+  blindRoundView.dirty = true;
+  syncBlindSubmitButton(blindRoundView);
 };
 
 async function handleBlindRoundAction(action,{admin=false}={}) {
@@ -9283,17 +9312,18 @@ async function handleBlindRoundAction(action,{admin=false}={}) {
   view.busy = true;
   setBlindRoundMessage();
   const form = document.getElementById('blindCourtForm');
-  const controls = [...(form?.elements || [])];
+  const controls = [...(form?.elements || [])].filter(control=>!control.disabled);
   controls.forEach(control=>control.disabled=true);
   try {
     await action(view);
   } catch (error) {
-    if (blindRoundView===view) setBlindRoundMessage(error.code==='permission-denied'
+    if (blindRoundView===view) setBlindRoundMessage(['permission-denied','functions/permission-denied'].includes(error.code)
       ? '현재 계정에 이 대진의 수정 권한이 없어요. 팀과 로그인 계정을 확인해주세요.'
       : error.message || '라운드 변경을 처리하지 못했어요.');
   } finally {
     controls.forEach(control=>control.disabled=false);
     view.busy = false;
+    if (blindRoundView===view) syncBlindSubmitButton(view);
   }
 }
 
@@ -9334,7 +9364,7 @@ window.saveBlindPlan = function(form) {
     await runTransaction(db,async transaction=>{
       const current = (await transaction.get(view.planRef)).data();
       const ev = (await transaction.get(view.eventRef)).data();
-      validateBlindCourts(ev,[],false);
+      validateBlindCourts(ev,[]);
       if (blindRoundKey(current)!==expected || nextBlindRound(ev)!==first) {
         throw new Error('라운드가 변경됐어요. 일정을 다시 열어주세요.');
       }
@@ -9349,6 +9379,7 @@ window.saveBlindPlan = function(form) {
         const source = {ref:blindPlannedRoundRef(view,planId,number)};
         const round = (await transaction.get(source.ref)).data();
         if (round?.status!=='open') throw new Error('저장된 라운드가 변경됐어요. 일정을 다시 열어주세요.');
+        if (Object.values(round.ready || {}).some(Boolean)) throw new Error('제출된 라운드가 있어요. 제출을 취소한 뒤 일정을 변경해주세요.');
         return [number,await loadBlindTeamDrafts(transaction,source,round)];
       }));
       if (!current?.planId && current?.status==='open') {
@@ -9404,6 +9435,7 @@ window.saveBlindTeam = function(form) {
     const saved = await runTransaction(db,async transaction=>{
       const current = (await transaction.get(view.ref)).data();
       if (current?.status!=='open' || current.session!==round.session) throw new Error('라운드가 변경됐어요. 다시 열어주세요.');
+      if (current.ready?.[BLIND_TEAM_DOC[side]]) throw new Error('이미 제출했어요. 수정하려면 제출을 취소해주세요.');
       const latest = readBlindTeamRows((await transaction.get(teamRef)).data(),current);
       const ev = (await transaction.get(view.eventRef)).data();
       const rows = latest.map((row,index)=>{
@@ -9415,12 +9447,13 @@ window.saveBlindTeam = function(form) {
         return edited[index];
       });
       const empty = emptyBlindTeamRows(current.courts);
-      validateBlindCourts(ev,side==='black'?combineBlindTeamRows(rows,empty):combineBlindTeamRows(empty,rows),false);
+      validateBlindCourts(ev,side==='black'?combineBlindTeamRows(rows,empty):combineBlindTeamRows(empty,rows));
       transaction.set(teamRef,{session:current.session,revision,rows});
       return rows;
     });
     if (blindRoundView===view && view.round?.session===round.session) {
       view.teamRows[side] = saved;
+      view.teamRevisions[side] = revision;
       view.dirty = false;
       renderBlindRound(view);
       document.getElementById('blindRoundStatus').textContent = `${round.round}라운드 · 우리 팀 배정 저장 완료`;
@@ -9428,35 +9461,28 @@ window.saveBlindTeam = function(form) {
   });
 };
 
-window.publishBlindTeams = function() {
+window.changeBlindSubmission = function(action) {
   return handleBlindRoundAction(async view=>{
-    const expected = view.round;
-    if (!expected?.teamMode || expected.round!==view.plan?.round
-      || !confirm(`${expected.round}라운드 대진을 공개할까요?`)) return;
-    await runTransaction(db,async transaction=>{
-      const current = (await transaction.get(view.ref)).data();
-      const plan = (await transaction.get(view.planRef)).data();
-      const ev = (await transaction.get(view.eventRef)).data();
-      if (current?.status!=='open' || current.session!==expected.session || plan?.status!=='open'
-        || plan.round!==current.round || !ev || nextBlindRound(ev)!==current.round) {
-        throw new Error('라운드가 변경됐어요. 현재 대진을 다시 확인해주세요.');
-      }
-      const drafts = await loadBlindTeamDrafts(transaction,view,current);
-      const assigned = validateBlindCourts(ev,combineBlindTeamRows(drafts.black,drafts.white),true);
-      const matches = assigned.map(row=>{
-        const {type,notice} = blindCourtGender(ev,row);
-        return {id:`blind-${current.session}-${row.court}`,blindRoundSession:current.session,
-          ourPair:row.black,oppPair:row.white,oppClub:'',ourScore:null,oppScore:null,
-          round:current.round,court:row.court,courtType:type||'잡복',genderNotice:notice,
-          matchKind:'official',monthlyFormat:'teamBattle',monthlyTeamBattle:true};
-      });
-      transaction.update(view.eventRef,eventMatchesUpdate([...(ev.matches || []),...matches]));
-      ['teamAccess','teamBlack','teamWhite'].forEach(key=>transaction.delete(blindRoundPrivateRef(view,key)));
-      transaction.update(view.ref,{status:'published'});
-      const next = plan.rounds.find(({number})=>number>current.round);
-      transaction.update(view.planRef,next?{round:next.number,courts:next.courts}:{status:'published'});
+    const {round,side} = view;
+    if (!side || view.canManage || round?.status!=='open' || view.plan?.round!==round.round) return;
+    if (action==='submit') {
+      if (view.dirty || !view.teamRevisions[side]) throw new Error('우리 팀 배정을 임시 저장한 뒤 제출해주세요.');
+      if (!confirm(`${round.round}라운드 배정을 제출할까요? 상대 팀도 제출하면 바로 공개됩니다.`)) return;
+    }
+    const result = await submitBlindRound({
+      eventId:view.evId,number:round.round,session:round.session,revision:view.teamRevisions[side],action
     });
-  },{admin:true});
+    if (blindRoundView===view && result.data.state==='published' && currentOpenEvId===view.evId) {
+      openPublishedBlindRound();
+    }
+  });
+};
+
+window.openPublishedBlindRound = function() {
+  const evId = blindRoundView?.evId;
+  if (!evId) return;
+  closeBlindRound();
+  openEvScoreboard(evId);
 };
 
 window.resetBlindRound = function() {
@@ -9469,7 +9495,7 @@ window.resetBlindRound = function() {
       const session = crypto.randomUUID();
       BLIND_ROUND_SIDES.forEach(([side])=>transaction.set(blindRoundPrivateRef(view,BLIND_TEAM_DOC[side]),
         {session,revision:session,rows:emptyBlindTeamRows(current.courts)}));
-      transaction.update(view.ref,{session});
+      transaction.update(view.ref,{session,ready:{}});
     });
   },{admin:true});
 };
