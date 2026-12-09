@@ -408,11 +408,9 @@ tr:nth-child(even){background:#F5FCFB;}
 .blind-round-modal{z-index:210}
 .blind-round-modal .modal{max-width:520px;max-height:85dvh}
 .blind-round-modal p{font-size:13px;line-height:1.55;color:#475569;margin:0 0 12px}
-.blind-round-courts>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
-.blind-round-courts input{font-size:16px;min-width:0}
 .blind-round-nav{margin-bottom:12px}
 .blind-round-nav select{font-size:16px;min-height:44px}
-.blind-plan-courts{display:grid;gap:8px;margin-bottom:12px}
+.blind-plan-options select{font-size:16px;min-height:44px}
 .blind-court-list{display:grid;gap:10px}
 .blind-court{border:1px solid #C8E0DE;border-radius:12px;background:#F8FFFE;padding:10px}
 .blind-court header{position:static;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;padding:0;background:none}
@@ -1952,7 +1950,7 @@ const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
 setPersistence(auth, browserLocalPersistence).catch(e => console.error('persistence 설정 실패:', e));
 const db = getFirestore(app);
-const APP_VERSION = '1.17.69';
+const APP_VERSION = '1.17.70';
 const submitBlindRound = httpsCallable(getFunctions(app,'asia-northeast3'),'submitBlindRound');
 
 function copyRoundsForUpdate(data) {
@@ -9047,36 +9045,29 @@ function renderBlindPlanForm(view) {
   const plan = view.plan;
   const first = plan?.status==='open' ? plan.round : nextBlindRound(ev);
   const pending = plan?.status==='open' ? (plan.rounds || []).filter(({number})=>number>=first) : [];
-  const values = pending.length ? pending.map(({courts})=>courts.length) : [plan?.courts?.length || ''];
+  const count = pending.length || (plan?.status==='open' ? 1 : 3);
+  const mixedCounts = new Set(pending.map(({courts})=>courts.length)).size>1;
+  const courtCount = pending[0]?.courts.length || plan?.courts?.length || 2;
+  const options = (selected,unit)=>Array.from({length:12},(_,index)=>index+1)
+    .map(value=>`<option value="${value}" ${value===selected?'selected':''}>${value}${unit}</option>`).join('');
   const body = document.getElementById('blindRoundBody');
   body.innerHTML = `<form id="blindPlanForm" data-first="${first}" onsubmit="event.preventDefault();saveBlindPlan(this)">
-    <p>사용할 라운드 수와 라운드별 코트 수를 입력하세요. 예를 들어 코트 수가 3이면 1·2·3번 코트에 선수를 배정할 수 있어요.</p>
-    <div class="mf-full blind-round-courts"><label for="blindRoundCount">${first}라운드부터 편성할 라운드 수</label>
-      <input id="blindRoundCount" type="number" name="count" min="1" max="12" value="${values.length}" required onchange="resizeBlindPlan(this.form)">
+    <div class="mg blind-plan-options">
+      <div class="mf"><label for="blindRoundCount">${first===1?'총 라운드 수':'남은 라운드 수'}</label>
+        <select class="row-sel" id="blindRoundCount" name="count" required>${options(count,'라운드')}</select></div>
+      <div class="mf"><label for="blindPlanCourtCount">라운드당 코트 수</label>
+        <select class="row-sel" id="blindPlanCourtCount" name="courtCount" required>
+          ${mixedCounts?'<option value="" selected disabled>코트 수 선택</option>':''}${options(mixedCounts?0:courtCount,'코트')}
+        </select></div>
     </div>
-    <div class="blind-plan-courts" id="blindPlanCourts"></div>
+    ${first>1?`<p>${first}라운드부터 적용됩니다.</p>`:''}
+    ${mixedCounts?'<p>기존 일정은 라운드마다 코트 수가 달라요. 저장하면 남은 라운드에 같은 코트 수를 적용합니다.</p>':''}
     <div class="blind-round-actions">
       ${plan?.planId?'<button class="btn-cancel" type="button" onclick="editBlindPlan(false)">닫기</button>':''}
       <button class="btn-ok-green" type="submit">일정 저장 · 팀별 입력 열기</button>
     </div>
   </form>`;
-  fillBlindPlanCourts(first,values);
 }
-
-function fillBlindPlanCourts(first,values) {
-  document.getElementById('blindPlanCourts').innerHTML = values.map((value,index)=>`<div class="mf blind-round-courts">
-    <label for="blindPlanCourt${index}">${first+index}라운드 사용 코트 수</label>
-    <input id="blindPlanCourt${index}" name="courtCount" type="number" min="1" max="12" step="1" value="${videoLinkEscape(value)}" placeholder="예시 3" required>
-  </div>`).join('');
-}
-
-window.resizeBlindPlan = function(form) {
-  const fields = new FormData(form);
-  const count = Number(fields.get('count'));
-  if (!Number.isInteger(count) || count<1 || count>12) return;
-  const current = fields.getAll('courtCount');
-  fillBlindPlanCourts(Number(form.dataset.first),Array.from({length:count},(_,index)=>current[index] ?? current.at(-1) ?? ''));
-};
 
 window.editBlindPlan = function(editing) {
   const view = blindRoundView;
@@ -9353,11 +9344,11 @@ window.saveBlindPlan = function(form) {
   const first = Number(form.dataset.first);
   return handleBlindRoundAction(async view=>{
     const count = Number(fields.get('count'));
-    const values = fields.getAll('courtCount');
-    if (!Number.isInteger(count) || count<1 || count>12 || values.length!==count) {
-      throw new Error('라운드 수를 1~12 사이로 입력하고 각 라운드의 코트 수를 확인해주세요.');
+    if (!Number.isInteger(count) || count<1 || count>12) {
+      throw new Error('라운드 수를 1~12 사이에서 선택해주세요.');
     }
-    const pending = values.map((value,index)=>({number:first+index,courts:blindCourtsForCount(value)}));
+    const courts = blindCourtsForCount(fields.get('courtCount'));
+    const pending = Array.from({length:count},(_,index)=>({number:first+index,courts}));
     const expected = blindRoundKey(view.plan);
     const newPlanId = crypto.randomUUID();
     const revision = crypto.randomUUID();
